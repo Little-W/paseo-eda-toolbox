@@ -1,0 +1,6 @@
+{
+  "id": "eda-toolbox",
+  "name": "EDA Toolbox",
+  "description": "Manage EDA projects, generate flow scripts, and run configured EDA tools in Paseo.",
+  "requirements": { "paseo": ">=0.20.1" }
+}

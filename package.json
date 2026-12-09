@@ -1,0 +1,17 @@
+{
+  "name": "paseo-eda-toolbox",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:skills": "node scripts/bundle-skills.mjs",
+    "check:skills": "node scripts/bundle-skills.mjs --check",
+    "build:tessent": "node scripts/bundle-tessent.mjs",
+    "check:tessent": "node scripts/bundle-tessent.mjs --check",
+    "test": "npm run check:tessent && node --import tsx --test tests/tessent.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.21.0",
+    "zod": "^4.4.3"
+  }
+}

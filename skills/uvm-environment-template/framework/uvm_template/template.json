@@ -1,0 +1,14 @@
+{
+  "name": "generic-uvm-environment",
+  "version": "1.0.0",
+  "description": "Reusable UVM verification environment scaffold",
+  "placeholders": [
+    "__PREFIX__",
+    "__DUT_TOP__",
+    "__TB_TOP__",
+    "__CLOCK__",
+    "__RESET__",
+    "__CLOCK_PERIOD_NS__"
+  ],
+  "entry": "scripts/instantiate.py"
+}
