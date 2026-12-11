@@ -4,23 +4,20 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 const sourceRoot = resolve(process.env.PASEO_SOURCE_ROOT ?? resolve(pluginRoot, "../.."));
+const { chromium } = createRequire(pathToFileURL(join(sourceRoot, "package.json")))("playwright");
 const fromSource = (file) => import(pathToFileURL(join(sourceRoot, file)).href);
-const [
-  { DaemonClient },
-  { createTestPaseoDaemon },
-  hostRegistryModule,
-  hostRoutesModule,
-] = await Promise.all([
-  fromSource("packages/server/src/server/test-utils/daemon-client.ts"),
-  fromSource("packages/server/src/server/test-utils/paseo-daemon.ts"),
-  fromSource("packages/app/e2e/support/helpers/daemon-registry.ts"),
-  fromSource("packages/app/src/utils/host-routes.ts"),
-]);
+const [{ DaemonClient }, { createTestPaseoDaemon }, hostRegistryModule, hostRoutesModule] =
+  await Promise.all([
+    fromSource("packages/server/src/server/test-utils/daemon-client.ts"),
+    fromSource("packages/server/src/server/test-utils/paseo-daemon.ts"),
+    fromSource("packages/app/e2e/support/helpers/daemon-registry.ts"),
+    fromSource("packages/app/src/utils/host-routes.ts"),
+  ]);
 
 const hostRegistry = hostRegistryModule.default ?? hostRegistryModule;
 const hostRoutes = hostRoutesModule.default ?? hostRoutesModule;
