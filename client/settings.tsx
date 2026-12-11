@@ -13,6 +13,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { config, tools } from "../shared/eda";
 import { useLabels } from "./labels";
+import { ApiProviders } from "./api-providers";
 import { toolLabels } from "./model";
 import { PathActions, PathProvider } from "./paths";
 import { Button, Notice, width } from "./ui";
@@ -70,6 +71,7 @@ export function ToolboxSettings({ theme, layout, host }: PluginSurfaceProps) {
     <PathProvider hostId={host.id}>
       <ScrollView style={surface} contentContainerStyle={settingsBody}>
         {body}
+        <ApiProviders hostId={host.id} />
       </ScrollView>
     </PathProvider>
   );
@@ -114,7 +116,10 @@ function SettingsForm({
       <SettingsSection title={tr("Job settings")}>
         <SettingsCard>
           <SettingsSwitch
-            label={tr("Enable EDA tools for agents")}
+            label={tr("Enable EDA jobs and verification for agents")}
+            hint={tr(
+              "Agents can edit project settings and generate scripts without enabling jobs.",
+            )}
             value={values.agentTools}
             disabled={settings.saving}
             onValueChange={toggle}

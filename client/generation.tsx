@@ -17,6 +17,7 @@ import { tessentSettings, type TessentSettings } from "../shared/tessent";
 import type { generateInput } from "../shared/eda";
 import type { z } from "zod";
 import { ContextPicker } from "./context-picker";
+import { SlideIn } from "./motion";
 import {
   entries,
   text,
@@ -66,14 +67,25 @@ function options<T extends string>(
   return ids.map((value, index) => ({ value, label: tr(labels[index] ?? value) }));
 }
 
+function settingsPage(flow: Flow, stage: Stage, phase: Phase) {
+  if (flow === "tessent") return "tessent";
+  if (flow === "from_netlist" && phase === "mmmc") return "corners";
+  if (flow !== "dc") return "entry";
+  if (stage.startsWith("mbist_")) return "atpg";
+  if (stage === "drc_check" || stage.includes("insertion")) return "scan";
+  return "synth-strategy";
+}
+
 interface GenerationProps extends SharedProps {
   project: RecordValue;
   review(draft: ToolDraft): void;
   reload(): Promise<void>;
+  configure(page: string): void;
 }
 
 export function Generation(props: GenerationProps) {
-  const { colors, compact, workspaceId, directory, project, tr, act, busy, reload } = props;
+  const { colors, compact, workspaceId, directory, project, tr, act, busy, reload, configure } =
+    props;
   const generate = useRpc(edaGenerate);
   const projects = useRpc(edaProjects);
   const projectId = text(project.id);
@@ -93,7 +105,9 @@ export function Generation(props: GenerationProps) {
           action: "save",
           projectId,
           expectedRevision: Number(project.revision),
-          changes: { toolbox: { ...toolbox, tessent } },
+          changes: {
+            toolbox: { ...toolbox, tessent: object.parse(JSON.parse(JSON.stringify(tessent))) },
+          },
         },
       });
       await reload();
@@ -157,113 +171,128 @@ export function Generation(props: GenerationProps) {
     tessent,
   ]);
   if (showResult && bundle) {
-    return <Bundle key={text(bundle.generationId)} {...props} bundle={bundle} back={back} />;
+    return (
+      <SlideIn key={text(bundle.generationId)} variant="result">
+        <Bundle {...props} bundle={bundle} back={back} />
+      </SlideIn>
+    );
   }
+  const configurationPage = settingsPage(flow, chosenStage, phase);
   return (
-    <Section
-      colors={colors}
-      label={tr("Generation")}
-      hint={tr("Generate a script bundle for review. This step does not run an EDA program.")}
-    >
-      <Card colors={colors}>
-        <SettingsSelect<Flow>
-          label={tr("Flow")}
-          value={flow}
-          options={flowOptions}
-          onValueChange={setFlow}
-          disabled={busy}
-        />
-        {flow === "dc" && (
-          <SettingsSelect<Stage>
-            label={tr("Stage")}
-            value={chosenStage}
-            options={stageOptions}
-            onValueChange={setStage}
+    <SlideIn key="generation-config" direction={bundle ? "back" : "forward"} variant="result">
+      <Section
+        colors={colors}
+        label={tr("Generation")}
+        hint={tr("Generate a script bundle for review. This step does not run an EDA program.")}
+      >
+        <Card colors={colors}>
+          <SettingsSelect<Flow>
+            label={tr("Flow")}
+            value={flow}
+            options={flowOptions}
+            onValueChange={setFlow}
             disabled={busy}
           />
-        )}
-        {flow === "dc" && (
-          <SettingsSelect<Repair>
-            label={tr("DRC repair")}
-            value={repair}
-            options={repairOptions}
-            onValueChange={setRepair}
-            disabled={busy}
-          />
-        )}
-        {flow === "from_netlist" && (
-          <SettingsSelect<Phase>
-            label={tr("Stage")}
-            value={phase}
-            options={phaseOptions}
-            onValueChange={setPhase}
-            disabled={busy}
-          />
-        )}
-        {flow === "from_existing_floorplan" && (
-          <SettingsSelect<DefPhase>
-            label={tr("Stage")}
-            value={defPhase}
-            options={defOptions}
-            onValueChange={setDefPhase}
-            disabled={busy}
-          />
-        )}
-        {flow === "tessent" && (
-          <TessentFields
-            colors={colors}
-            compact={compact}
-            busy={busy}
-            tr={tr}
-            top={top}
-            root={text(project.root) || directory}
-            defaultSdc={text(toolbox?.constraint_file)}
-            tessent={tessent}
-            change={setTessentDraft}
-          />
-        )}
-        <PathField
-          colors={colors}
-          compact={compact}
-          label={tr("Output directory (optional)")}
-          value={output}
-          change={setOutput}
-          base={directory}
-        />
-        <Copy colors={colors} quiet>
-          {tr("Leave the directory blank to use the default location under the workspace.")}
-        </Copy>
-        <View style={rail}>
-          <Button
-            colors={colors}
-            compact={compact}
-            icon="Layers"
-            primary
-            label={tr("Generate scripts")}
-            onPress={submit}
-            disabled={busy}
-          />
+          {flow === "dc" && (
+            <SettingsSelect<Stage>
+              label={tr("Stage")}
+              value={chosenStage}
+              options={stageOptions}
+              onValueChange={setStage}
+              disabled={busy}
+            />
+          )}
+          {flow === "dc" && (
+            <SettingsSelect<Repair>
+              label={tr("DRC repair")}
+              value={repair}
+              options={repairOptions}
+              onValueChange={setRepair}
+              disabled={busy}
+            />
+          )}
+          {flow === "from_netlist" && (
+            <SettingsSelect<Phase>
+              label={tr("Stage")}
+              value={phase}
+              options={phaseOptions}
+              onValueChange={setPhase}
+              disabled={busy}
+            />
+          )}
+          {flow === "from_existing_floorplan" && (
+            <SettingsSelect<DefPhase>
+              label={tr("Stage")}
+              value={defPhase}
+              options={defOptions}
+              onValueChange={setDefPhase}
+              disabled={busy}
+            />
+          )}
           {flow === "tessent" && (
+            <TessentFields
+              colors={colors}
+              compact={compact}
+              busy={busy}
+              tr={tr}
+              top={top}
+              root={text(project.root) || directory}
+              defaultSdc={text(toolbox?.constraint_file)}
+              tessent={tessent}
+              change={setTessentDraft}
+            />
+          )}
+          <PathField
+            colors={colors}
+            compact={compact}
+            label={tr("Output directory (optional)")}
+            value={output}
+            change={setOutput}
+            base={directory}
+          />
+          <Copy colors={colors} quiet>
+            {tr("Leave the directory blank to use the default location under the workspace.")}
+          </Copy>
+          <View style={rail}>
             <Button
               colors={colors}
               compact={compact}
-              icon="Save"
-              label={tr("Save Tessent settings")}
-              onPress={saveTessent}
-              disabled={busy || !tessentDraft}
+              icon="Settings2"
+              label={tr("Edit flow parameters")}
+              onPress={() => configure(configurationPage)}
+              disabled={busy}
             />
-          )}
-          {bundle && (
             <Button
               colors={colors}
               compact={compact}
-              label={tr("Previous result")}
-              onPress={previous}
+              icon="Layers"
+              primary
+              label={tr("Generate scripts")}
+              onPress={submit}
+              disabled={busy}
             />
-          )}
-        </View>
-      </Card>
-    </Section>
+            {flow === "tessent" && (
+              <Button
+                colors={colors}
+                compact={compact}
+                icon="Save"
+                label={tr("Save Tessent settings")}
+                onPress={saveTessent}
+                disabled={busy || !tessentDraft}
+              />
+            )}
+            {bundle && (
+              <Button
+                colors={colors}
+                compact={compact}
+                label={tr("Previous result")}
+                onPress={previous}
+              />
+            )}
+          </View>
+        </Card>
+      </Section>
+    </SlideIn>
   );
 }
 
@@ -291,7 +320,7 @@ function TessentFields({
     [tr],
   );
   const mbistOptions = useMemo(
-    () => options(["on", "off"] as const, ["Include MBIST", "Boundary scan only in pass 1"], tr),
+    () => options(["on", "off"] as const, ["Include MBIST", "Boundary scan only"], tr),
     [tr],
   );
   const changeTop = useCallback(
@@ -320,7 +349,7 @@ function TessentFields({
     <>
       <Copy colors={colors} quiet>
         {tr(
-          "Generate all 17 stages. Use the project overlay for MBIST, TAP, EDT, OCC and post-layout settings.",
+          "Generate all 17 stages. Edit the complete DFT configuration under Projects. The Tcl overlay is optional.",
         )}
       </Copy>
       <Field
@@ -566,7 +595,7 @@ function Bundle(props: GenerationProps & { bundle: RecordValue; back(): void }) 
                   />
                 )}
               </View>
-              {saved && <Notice colors={colors}>{saved}</Notice>}
+              {Boolean(saved) && <Notice colors={colors}>{saved}</Notice>}
             </>
           )}
         </Card>
@@ -592,7 +621,9 @@ function RunRequest({
     if (!tool) return;
     review({
       name: tool,
-      args: JSON.stringify(request.args ?? []),
+      args: Array.isArray(request.args)
+        ? request.args.filter((arg): arg is string => typeof arg === "string")
+        : [],
       bundle: text(request.bundleDirectory),
       artifacts: Array.isArray(request.expectedArtifacts)
         ? request.expectedArtifacts.join(", ")

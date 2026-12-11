@@ -1,0 +1,19 @@
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>/* EDITOR_CSS */</style>
+</head>
+<body>
+<nav id="controls" aria-label="EDA report preview">
+  <label><span>Markers</span> <select id="filter"></select></label>
+  <button id="previous" type="button" disabled>↑</button>
+  <button id="next" type="button" disabled>↓</button>
+  <button id="find" type="button">Find</button>
+  <input id="jump" type="number" min="1" inputmode="numeric">
+  <button id="go" type="button">Go</button>
+  <output id="position"></output>
+</nav>
+<div id="main"><div id="editor"></div><button id="overview" type="button"><canvas id="distribution" aria-hidden="true"></canvas><span id="viewport" class="viewport" aria-hidden="true"></span></button></div>
+<script>/* EDITOR_JS */</script>
+</body>
+</html>

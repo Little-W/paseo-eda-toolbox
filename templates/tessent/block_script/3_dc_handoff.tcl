@@ -1,4 +1,4 @@
-# 两遍共用的 DC 综合交接。每次正式插入之后执行一次，或登记项目外部的合并网表。
+# 在 MBIST 与边界扫描插入或 EDT 与 OCC 插入结束后，执行 DC 综合或登记外部合并网表。
 # 允许从 run.sh 启动，也允许直接用 Tessent 的 -dofile 读取本文件。初次进入时由公共入口加载 TVAR 并验证阶段。
 if {![llength [info commands ::project_path]]} {
     if {![info exists ::env(DFT_STAGE)]} {set ::env(DFT_STAGE) dc_mbist}
@@ -8,7 +8,7 @@ if {![llength [info commands ::project_path]]} {
     source [file join [file dirname [info script]] run_stage.tcl]
 }
 set top $TVAR(config,design_name)
-# 选择本轮所对应的设计 ID 与交接目标：第一遍给 EDT 与 OCC，第二遍给 Scan。
+# 按设计 ID 选择综合产物去向。dc_mbist 的网表用于 EDT 与 OCC，dc_edt 的网表用于扫描链插入。
 switch -- $stage {
     dc_mbist - accept_dc_mbist {
         set input_stage mbist
@@ -87,38 +87,28 @@ if {[file size $produced] == 0 || [file mtime $produced] < [file mtime [stage_re
 # 逐行识别完整网表中的顶层模块声明，忽略注释，兼容模块名换行和转义写法。
 set f [open $produced r]
 set has_top 0
+set in_top 0
 set block_comment 0
 set prefix {}
-set name_re [format {^[[:space:]]*(module|macromodule)[[:space:]]+((automatic|static)[[:space:]]+)?(\\%s|%s)([^[:alnum:]_$]|$)} $top $top]
+set name_re [format {(?:^|[[:space:];])(module|macromodule)[[:space:]]+((automatic|static)[[:space:]]+)?(\\%s(?=[[:space:]]|$)|%s(?=[[:space:]#(;]|$))} $top $top]
 try {
     while {[gets $f line] >= 0} {
-        set code ""
-        while {$line ne ""} {
-            # 注释内容不参与顶层检查，避免把注释中的 module 声明误当作设计。
-            if {$block_comment} {
-                set end [string first "*/" $line]
-                if {$end < 0} {break}
-                set line [string range $line [expr {$end + 2}] end]
-                set block_comment 0
-            } else {
-                set block_start [string first "/*" $line]
-                set line_start [string first "//" $line]
-                if {$line_start >= 0 && ($block_start < 0 || $line_start < $block_start)} {
-                    append code [string range $line 0 [expr {$line_start - 1}]]
-                    break
-                }
-                if {$block_start < 0} {
-                    append code $line
-                    break
-                }
-                append code [string range $line 0 [expr {$block_start - 1}]] " "
-                set line [string range $line [expr {$block_start + 2}] end]
-                set block_comment 1
-            }
-        }
+        set code [hdl_code $line block_comment]
         if {[string trim $code] eq ""} {continue}
         if {$prefix ne ""} {set code "$prefix $code"}
-        if {[regexp $name_re $code]} {set has_top 1; break}
+        if {!$in_top && [regexp -indices $name_re $code match]} {
+            set in_top 1
+            set prefix {}
+            set code [string range $code [expr {[lindex $match 1] + 1}] end]
+        }
+        if {$in_top} {
+            if {[regexp {(?:^|[[:space:];])(module|macromodule|endmodule)(?=[[:space:]:;]|$)} $code -> boundary]} {
+                if {$boundary ne "endmodule"} {error "Incomplete module $top in $produced"}
+                set has_top 1
+                break
+            }
+            continue
+        }
         if {[regexp {^[[:space:]]*(module|macromodule)([[:space:]]+(automatic|static))?[[:space:]]*$} $code]} {
             set prefix $code
         } else {
@@ -128,7 +118,7 @@ try {
 } finally {
     close $f
 }
-if {!$has_top} {error "Mapped result has no module $top: $produced"}
+if {!$has_top} {error "Mapped result has no complete module $top: $produced"}
 # 在目标目录暂存复制结果，再改名为正式网表，避免下游误读到未写完的文件。
 if {$produced ne $result} {
     if {[file exists $result]} {error "Move the previous handoff netlist before copying: $result"}

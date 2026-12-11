@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -147,7 +156,7 @@ test("runs all generated stages and protects synthesis and post-layout handoffs"
   const first = join(bundle.flowDirectory, "results/demo.rtl_mbist.mapped.v");
   await mkdir(dirname(first));
   await writeFile(first, "module wrong(); endmodule\n");
-  run("accept_dc_mbist", { error: /has no module demo/ });
+  run("accept_dc_mbist", { error: /has no complete module demo/ });
   await rm(first);
   run("dc_mbist", { env: { MOCK_DC_RESULT: first } });
   run("accept_dc_mbist");
@@ -162,6 +171,16 @@ test("runs all generated stages and protects synthesis and post-layout handoffs"
   run("accept_dc_edt");
   run("scan_plan");
   run("scan");
+  for (const [flag, error] of [
+    ["MOCK_EMPTY_STIL", /No STIL pattern declaration/],
+    ["MOCK_EMPTY_COVERAGE", /No fault or test coverage percentage/],
+  ] as const) {
+    run("atpg_dc", { env: { [flag]: "1" }, error });
+    await assert.rejects(readFile(join(dft, ".atpg_dc.receipt")), { code: "ENOENT" });
+    for (const parent of [dft, join(bundle.flowDirectory, "Must_check")]) {
+      await rename(join(parent, "atpg_dc"), join(parent, `atpg_dc-${flag}`));
+    }
+  }
   run("atpg_dc");
   run("atpg_ac", { error: /Review OCC/ });
   run("reta");
@@ -178,6 +197,52 @@ test("runs all generated stages and protects synthesis and post-layout handoffs"
   run("atpg_post_dc");
   run("atpg_post_ac");
   for (const stage of ["atpg_dc", "atpg_ac", "atpg_post_dc", "atpg_post_ac"])
-    assert.match(await readFile(join(dft, stage, "patterns.stil"), "utf8"), /write_patterns/);
-  assert.match(await readFile(join(dft, "reta/retarget.stil"), "utf8"), /write_patterns/);
+    assert.match(
+      await readFile(join(dft, stage, "patterns.stil"), "utf8"),
+      /STIL 1\.0;\s+Pattern "sample"/,
+    );
+  assert.match(
+    await readFile(join(dft, "reta/retarget.stil"), "utf8"),
+    /STIL 1\.0;\s+Pattern "sample"/,
+  );
+});
+
+test("Tessent visual values preserve nested Tcl lists, flags and exact literal values", async (t) => {
+  const { workspace, directory, project } = await setup(t);
+  const payload = "u_mem \$name [error executed]";
+  const bundle = await generateTessent(project, {
+    directory,
+    cwd: workspace,
+    settings: {
+      cellLibraries: ["lib/slow.tcelllib", "lib/fast.tcelllib"],
+      advanced: {
+        mbist: { expected_instances: [payload], clock_define: [["clk", "8ns", "mbist_clk"]] },
+        edt: { scan_chain_count: 32, channel_in: ["edt0", "edt1"], shared_pad_channels: false },
+        occ: { clock_intercepts: [["occ0", "clk"]] },
+        atpg: { fast_capture_reviewed: true },
+        simulation: { TEV_ENV_GEN_ONLY: true },
+      },
+    },
+  });
+  const check = join(bundle.flowDirectory, "check.tcl");
+  await writeFile(
+    check,
+    [
+      "source config/project.tcl",
+      "puts [lindex $TVAR(mbist,expected_instances) 0]",
+      "puts [lindex $TVAR(mbist,clock_define) 0 1]",
+      "puts [lindex $TVAR(occ,clock_intercepts) 0 0]",
+      "puts [llength $TVAR(mbist,celllib)]",
+      "puts $TVAR(edt,scan_chain_count)",
+      "puts $TVAR(edt,shared_pad_channels)",
+      "puts $TVAR(atpg,fast_capture_reviewed)",
+      "puts $TEV_ENV_GEN_ONLY",
+    ].join("\n"),
+  );
+  const result = spawnSync("tclsh", [check], { cwd: bundle.flowDirectory, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.stdout.trim(),
+    [payload, "8ns", "occ0", "2", "32", "no", "yes", "1"].join("\n"),
+  );
 });

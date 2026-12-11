@@ -2,7 +2,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { useLabels } from "./labels";
-import { Button, Copy, Field, Item, rail, type Colors } from "./ui";
+import { Button, Copy, Field, FormCaption, Item, rail, type Colors } from "./ui";
 
 export interface ContextChoice {
   value: string;
@@ -18,6 +18,7 @@ const pickerStyle = {
   flexShrink: 1,
 } as const;
 const listStyle = { gap: 4 } as const;
+const formStyle = { gap: 5, minWidth: 0 } as const;
 
 export function ContextPicker({
   colors,
@@ -28,6 +29,8 @@ export function ContextPicker({
   onChange,
   disabled,
   testID,
+  formControl,
+  alignCaption,
 }: {
   colors: Colors;
   compact: boolean;
@@ -37,6 +40,8 @@ export function ContextPicker({
   onChange(value: string): void;
   disabled?: boolean;
   testID?: string;
+  formControl?: boolean;
+  alignCaption?: boolean;
 }) {
   const tr = useLabels();
   const [open, setOpen] = useState(false);
@@ -55,17 +60,16 @@ export function ContextPicker({
     : options;
 
   return (
-    <View testID={testID} style={pickerStyle}>
-      <Copy colors={colors} quiet>
-        {label}
-      </Copy>
+    <View testID={testID} style={formControl ? formStyle : pickerStyle}>
+      <FormCaption colors={colors} label={label} align={alignCaption} />
       <Button
         colors={colors}
-        label={selected?.label ?? label}
-        accessibleLabel={label + " · " + (selected?.label ?? label)}
+        label={selected?.label || value || label}
+        accessibleLabel={label + " · " + (selected?.label || value || label)}
         trailingIcon="ChevronDown"
         singleLine
         compact={compact}
+        formControl={formControl}
         disabled={disabled}
         onPress={show}
       />

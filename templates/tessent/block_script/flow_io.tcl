@@ -35,9 +35,10 @@ proc require_cfg {root path} {
     if {$n != 1} {error "Expected one $path in $root, found $n"}
     return "$root/$path"
 }
-# 为完整网表计算 SHA-256。没有网表参数的阶段只登记设计身份。
+source [file join [file dirname [file normalize [info script]]] result_checks.tcl]
 proc netlist_signature {f} {
     if {$f eq ""} {return {}}
+    require_outputs $f
     return [lindex [exec sha256sum < $f] 0]
 }
 # 每阶段将登记文件保存在 output 根目录，避免与报告目录中的文件混淆。
@@ -47,19 +48,47 @@ proc stage_receipt {name} {
 # 写入顶层、设计 ID、网表路径和摘要。先写临时文件，再替换对应的完成记录。
 proc flow_record {name design_id {netlist ""}} {
     set p [stage_receipt $name]
+    set dependencies {}
+    if {[info exists ::stage_dependencies]} {set dependencies $::stage_dependencies}
+    set record [list $::TVAR(config,design_name) $design_id $netlist [netlist_signature $netlist] \
+        "[pid]-[clock microseconds]" $dependencies]
+    if {[info exists ::dft_completion_file]} {
+        set dest [open "$::dft_completion_file.path" {WRONLY CREAT EXCL}]
+        puts -nonewline $dest "$p\x00"
+        close $dest
+        set f [open "$::dft_completion_file.receipt" {WRONLY CREAT EXCL}]
+        puts $f $record
+        close $f
+        return
+    }
     set f [open "$p.tmp" w]
-    puts $f [list $::TVAR(config,design_name) $design_id $netlist [netlist_signature $netlist]]
+    puts $f $record
     close $f
     file rename -force "$p.tmp" $p
 }
 # 下游按相同方法计算期望值。任何设计身份、路径或文件内容变更都终止当前流程。
+proc read_stage_record {name {ancestors {}}} {
+    if {$name in $ancestors} {error "Circular DFT stage dependency: $name"}
+    set f [open [input_file [stage_receipt $name]] r]
+    try {
+        set rec [string trim [read $f]]
+    } finally {
+        close $f
+    }
+    if {[llength $rec] ni {4 6}} {error "Invalid DFT stage record: $name"}
+    foreach {parent signature} [lindex $rec 5] {
+        if {[netlist_signature [stage_receipt $parent]] ne $signature} {
+            error "Stage $name requires the previous $parent run; repeat $name"
+        }
+        read_stage_record $parent [linsert $ancestors end $name]
+    }
+    return $rec
+}
 proc require_stage {name design_id {netlist ""}} {
-    set p [input_file [stage_receipt $name]]
-    set f [open $p r]
-    set rec [string trim [read $f]]
-    close $f
+    set rec [read_stage_record $name]
     set expected [list $::TVAR(config,design_name) $design_id $netlist [netlist_signature $netlist]]
-    if {$rec ne $expected} {error "Stage $name input has changed: $rec"}
+    if {[lrange $rec 0 3] ne $expected} {error "Stage $name input has changed: $rec"}
+    dict set ::stage_dependencies $name [netlist_signature [stage_receipt $name]]
 }
 # 为报告和产品文件各建独立阶段目录，保留既有结果。TSDB 可以在同一工程按 design ID 共享。
 proc prepare_stage {stage} {
@@ -69,6 +98,7 @@ proc prepare_stage {stage} {
         if {[file exists $d]} {error "Stage directory exists: $d. Archive it before an explicit rerun."}
     }
     file mkdir $::report_dir $::output_dir
+    file delete [stage_receipt $stage]
     set ::tsdb_outdir [project_path $::TVAR(config,tsdb_dir)]
 }
 # 在生成规格前校验动态端口和数据端口唯一性、链数、链长范围以及 OCC 节点。

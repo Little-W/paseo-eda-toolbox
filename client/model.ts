@@ -12,6 +12,7 @@ export interface SharedProps {
   compact: boolean;
   hostId: string;
   workspaceId: string;
+  workflowRunId?: string;
   directory: string;
   tr: Labels;
   busy: boolean;
@@ -20,7 +21,7 @@ export interface SharedProps {
 
 export interface ToolDraft {
   name: Tool;
-  args: string;
+  args: string[];
   bundle: string;
   artifacts: string;
 }
@@ -48,4 +49,8 @@ export function entries(value: unknown) {
     const result = object.safeParse(entry);
     return result.success ? [result.data] : [];
   });
+}
+
+export function record(value: unknown): RecordValue {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as RecordValue) : {};
 }

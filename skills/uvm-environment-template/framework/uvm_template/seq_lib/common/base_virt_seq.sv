@@ -22,10 +22,10 @@ class base_virt_seq extends uvm_sequence;
     req.wdata = data;
     start_item(req, -1, p_sequencer.bus_sqr);
     finish_item(req);
-    if (req.error) `uvm_error("BUS_WRITE", $sformatf("write error at 0x%04h", addr))
+    if (req.error !== 1'b0) `uvm_error("BUS_WRITE", $sformatf("write error at 0x%04h", addr))
   endtask
 
-  task bus_read(bit [15:0] addr, output bit [31:0] data);
+  task bus_read(bit [15:0] addr, output logic [31:0] data);
     __PREFIX___item req;
     req = __PREFIX___item::type_id::create("read_req");
     req.write = 1'b0;
@@ -34,6 +34,6 @@ class base_virt_seq extends uvm_sequence;
     start_item(req, -1, p_sequencer.bus_sqr);
     finish_item(req);
     data = req.rdata;
-    if (req.error) `uvm_error("BUS_READ", $sformatf("read error at 0x%04h", addr))
+    if (req.error !== 1'b0) `uvm_error("BUS_READ", $sformatf("read error at 0x%04h", addr))
   endtask
 endclass

@@ -180,11 +180,19 @@ export function PathActions(props: PathProps & { change?: (value: string) => voi
 export function PathField({
   label,
   change,
+  alignCaption,
   ...props
-}: PathProps & { label: string; change(value: string): void }) {
+}: PathProps & { label: string; change(value: string): void; alignCaption?: boolean }) {
   return (
     <View style={pathFieldStyle}>
-      <Field colors={props.colors} label={label} value={props.value} onChange={change} />
+      <Field
+        colors={props.colors}
+        compact={props.compact}
+        alignCaption={alignCaption}
+        label={label}
+        value={props.value}
+        onChange={change}
+      />
       <PathActions label={label} change={change} {...props} />
     </View>
   );

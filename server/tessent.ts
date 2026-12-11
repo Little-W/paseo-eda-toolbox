@@ -1,8 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { tessentSettings, tessentStages, type TessentSettings } from "../shared/tessent";
-import { tessentResources } from "./tessent.gen";
+import {
+  tessentDependencies,
+  tessentSettings,
+  tessentStages,
+  type TessentSettings,
+} from "../shared/tessent.js";
+import { tessentResources } from "./tessent.gen.js";
 
 interface TessentProject {
   id: string;
@@ -24,6 +29,23 @@ function word(value: string) {
     .replace(/\n/g, "\\n")}"`;
 }
 
+function valueWord(value: unknown, booleanOn: string, booleanOff: string): string {
+  if (Array.isArray(value))
+    return `[list ${value.map((item) => valueWord(item, booleanOn, booleanOff)).join(" ")}]`;
+  if (typeof value === "boolean") return value ? booleanOn : booleanOff;
+  return word(String(value));
+}
+
+function advancedTcl(advanced: TessentSettings["advanced"]) {
+  return Object.entries(advanced ?? {}).flatMap(([group, values]) =>
+    Object.entries(values ?? {}).map(([key, val]) => {
+      const environment = key.startsWith("TEV_");
+      const variable = environment ? key : `TVAR(${group},${key})`;
+      return `set ${variable} ${valueWord(val, environment ? "1" : "yes", environment ? "0" : "no")}`;
+    }),
+  );
+}
+
 function isChild(base: string, file: string) {
   const path = relative(base, file);
   return path !== "" && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
@@ -38,23 +60,31 @@ function renderProject(project: TessentProject, setup: TessentSettings) {
   const mbist = level === "block" || (setup.mbist ?? true);
   const netlist = inputPath(setup.netlist);
   const functionalSdc = inputPath(setup.functionalSdc ?? project.toolbox.constraint_file);
-  const cellLibrary = inputPath(setup.cellLibrary);
+  const cellLibraries = [
+    ...new Set([setup.cellLibrary, ...(setup.cellLibraries ?? [])].filter(Boolean).map(inputPath)),
+  ];
   const dcSetup = inputPath(setup.dcSetup);
   const overlay = inputPath(setup.overlay);
 
   const tcl = [
-    "# Paseo project configuration.",
+    "# EDA Toolbox project configuration.",
     `set TVAR(config,design_name) ${word(name)}`,
     `set TVAR(config,design_wrapper) ${level}`,
     `set TVAR(config,design_mbist) ${mbist ? "yes" : "no"}`,
     `set TVAR(config,design_netlist) ${word(netlist)}`,
     `set TVAR(config,func_sdc) ${word(functionalSdc)}`,
-    `set TVAR(mbist,celllib) [list${cellLibrary ? " " + word(cellLibrary) : ""}]`,
+    `set TVAR(mbist,celllib) ${valueWord(cellLibraries, "yes", "no")}`,
     `set TVAR(config,synthesis_file) ${word(dcSetup)}`,
     `set project_overlay ${word(overlay)}`,
+    ...advancedTcl(setup.advanced),
     "",
   ].join("\n");
-  const configFieldsMissing = Object.entries({ netlist, functionalSdc, cellLibrary, dcSetup })
+  const configFieldsMissing = Object.entries({
+    netlist,
+    functionalSdc,
+    cellLibrary: cellLibraries[0],
+    dcSetup,
+  })
     .filter(([, value]) => !value)
     .map(([key]) => key);
   return {
@@ -63,7 +93,15 @@ function renderProject(project: TessentProject, setup: TessentSettings) {
       design: name,
       level,
       mbist,
-      inputPaths: { netlist, functionalSdc, cellLibrary, dcSetup, overlay },
+      inputPaths: {
+        netlist,
+        functionalSdc,
+        cellLibrary: cellLibraries[0] ?? "",
+        cellLibraries,
+        dcSetup,
+        overlay,
+      },
+      advanced: setup.advanced,
       configFieldsMissing,
     },
   };
@@ -151,6 +189,7 @@ export async function generateTessent(
         label,
         program,
         command: `bash run.sh ${id}`,
+        requiresAnyOf: tessentDependencies[id],
       })),
     };
     await writeFile(join(temporary, "manifest.json"), JSON.stringify(bundle, null, 2) + "\n", {

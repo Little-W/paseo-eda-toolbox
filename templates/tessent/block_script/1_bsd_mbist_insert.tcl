@@ -1,11 +1,11 @@
-# 第一遍门级 DFT 插入。依据宏模型和测试时钟建立 MBIST，芯片分支还实现 TAP 与边界扫描。
+# MBIST 与边界扫描插入。依据宏模型和测试时钟建立 MBIST，芯片分支还实现 TAP 与边界扫描。
 # 允许从 run.sh 启动，也允许直接用 Tessent 的 -dofile 读取本文件。初次进入时由公共入口加载 TVAR 并验证阶段。
 if {![llength [info commands ::project_path]]} {
     if {![info exists ::env(DFT_STAGE)]} {set ::env(DFT_STAGE) mbist}
     if {$::env(DFT_STAGE) ni {mbist_plan mbist_pattern_plan mbist}} {error "Invalid DFT_STAGE for [file tail [info script]]"}
     source [file join [file dirname [info script]] run_stage.tcl]
 }
-# 读取本次顶层与第一遍 design ID，后续状态记录和综合使用同一个标识。
+# 读取本次顶层与MBIST 与边界扫描的设计 ID，后续状态记录和综合使用同一个标识。
 set top $TVAR(config,design_name)
 set id $TVAR(config,design_id_mbist)
 # 物理块至少要启用 MBIST。芯片可以只实现 BoundaryScan，不强制存在本层存储器。
@@ -82,7 +82,7 @@ foreach child $TVAR(config,subblock_list) {
         read_design $child_name -design_id $child_id -view interface -verbose
     }
 }
-# 明确选择第一遍起点。若配置前置 TSDB，按其设计 ID 读取。否则读功能映射网表。
+# 选择 MBIST 与边界扫描插入的起点。若配置前置 TSDB，按其设计 ID 读取。否则读功能映射网表。
 if {$TVAR(config,pre_dft_tsdb) ne ""} {
     open_tsdb [input_dir $TVAR(config,pre_dft_tsdb)]
     read_design $top -design_id $TVAR(config,pre_dft_id) -verbose
@@ -219,6 +219,7 @@ report_config_data $dftspec > [file join $output_dir DftSpecification_mbist.spec
 report_config_data $dftspec -show_default > [file join $output_dir DftSpecification_mbist_w_all_default.spec]
 # 先检查规格，不生成硬件。仅检查模式在此结束，正式阶段才继续插入。
 process_dft_specification -validate_only
+require_outputs [file join $output_dir DftSpecification_mbist.spec.2]
 if {$stage eq "mbist_plan"} {return}
 process_dft_specification
 # 从实际插入结果提取 IJTAG 仪器访问模型。下方测试向量规格依赖该结构。
@@ -227,6 +228,7 @@ extract_icl
 # 根据 signoff 或 manufacturing 生成初始测试向量结构。预览阶段只报告真实路径。
 set pat_spec [create_patterns_specification $TVAR(mbist,pattern_usage)]
 report_config_data $pat_spec > [file join $output_dir pattern_specification_mbist_org.spec]
+require_outputs [file join $output_dir pattern_specification_mbist_org.spec]
 if {$stage eq "mbist_pattern_plan"} {return}
 # PDL、过程文件及运行等待等扩展在指定 wrapper 上生效，随后按项目写入地址范围。
 project_hook mbist,commands_after_patspec
@@ -253,6 +255,8 @@ if {$TVAR(mbist,run_simulation) eq "yes" && !$TEV_ENV_GEN_ONLY} {
         return -options $options $message
     }
 }
-# 只生成第一遍 DC 脚本。本遍登记完成后，运行 3 号脚本进行实际综合或登记外部综合结果。
+# 此阶段生成 MBIST 与边界扫描的 DC 脚本。下一步运行 dc_mbist 执行综合，或运行 accept_dc_mbist 登记外部综合网表。
 run_synthesis {*}$dc_args
+input_dir $tsdb_outdir
+require_outputs [file join $output_dir pattern_specification_mbist_new.spec]
 flow_record mbist $id

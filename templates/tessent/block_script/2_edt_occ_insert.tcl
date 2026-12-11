@@ -1,11 +1,11 @@
-# 第二遍门级 DFT 插入。EDT 配置扫描数据通道，OCC 配置移位和捕获时钟。
+# 门级 EDT 与 OCC 插入。EDT 配置扫描数据通道，OCC 配置移位和捕获时钟。
 # 允许从 run.sh 启动，也允许直接用 Tessent 的 -dofile 读取本文件。初次进入时由公共入口加载 TVAR 并验证阶段。
 if {![llength [info commands ::project_path]]} {
     if {![info exists ::env(DFT_STAGE)]} {set ::env(DFT_STAGE) edt}
     if {$::env(DFT_STAGE) ni {edt_plan edt}} {error "Invalid DFT_STAGE for [file tail [info script]]"}
     source [file join [file dirname [info script]] run_stage.tcl]
 }
-# 记录前一遍与当前设计 ID。校验第一遍网表摘要后，才开始构建第二遍规格。
+# 记录 MBIST 与边界扫描设计 ID 和 EDT 与 OCC 设计 ID。校验已登记的 MBIST 与边界扫描综合网表后再构建 EDT 与 OCC 规格。
 set top $TVAR(config,design_name)
 set previous $TVAR(config,design_id_mbist)
 set id $TVAR(config,design_id_edt)
@@ -39,7 +39,7 @@ foreach child $TVAR(config,subblock_list) {
         read_design $child_name -design_id $child_id -view $child_view -verbose
     }
 }
-# 打开第一遍使用的项目数据库。read_verilog 读取完整合并网表，read_design -no_hdl 只读辅助数据。
+# 打开 MBIST 与边界扫描阶段使用的项目数据库。read_verilog 读取完整合并网表，read_design -no_hdl 只读辅助数据。
 open_tsdb $source_tsdb
 read_verilog $mapped
 read_design $top -design_id $previous -no_hdl -verbose
@@ -59,7 +59,7 @@ add_dft_signals scan_en test_clock edt_update \
     -source_nodes [list $TVAR(edt,scan_en) $TVAR(edt,test_clock) $TVAR(edt,edt_update)]
 # 由已有控制创建移位、捕获与 EDT 时钟。使用报告及波形检查其真实控制路径。
 add_dft_signals shift_capture_clock edt_clock -create_from_other_signals
-# 加载项目的第二遍设置并检查设计。通过信号和控制点报告定位端口与实际连接。
+# 加载 EDT 与 OCC 设置并检查设计。通过信号和控制点报告定位端口与实际连接。
 project_hook edt,commands_before_drc
 check_design_rules
 report_dft_signals > [file join $report_dir dft_signals_edt.rpt]
@@ -117,9 +117,10 @@ project_hook edt,commands_after_dftspec
 report_config_data $dftspec > [file join $output_dir DftSpecification_edt.spec.2]
 # 计划阶段止于规格检查。正式插入执行下一条 process 命令并提取 ICL。
 process_dft_specification -validate_only
+require_outputs [file join $output_dir DftSpecification_edt.spec.2]
 if {$stage eq "edt_plan"} {return}
 process_dft_specification
 extract_icl
-# 生成第二遍 DC 启动文件。3 号脚本登记完整综合网表后才能执行 Scan。
+# 生成 EDT 与 OCC 的 DC 启动文件。运行 dc_edt 或 accept_dc_edt 登记完整综合网表后再执行扫描链插入。
 run_synthesis {*}$dc_args
 flow_record edt $id

@@ -7,7 +7,8 @@ set project_dir [file dirname [file normalize [info script]]]
 # 一、项目身份、数据目录和综合选项。
 # 顶层必须与输入 Verilog 的 module 名一致。芯片覆盖配置可替换名称及配套路径。
 set TVAR(config,design_name) {}
-# 第一遍的输入是功能已映射网表。func_sdc 指向相同版本的功能约束，供项目综合和 STA 核查。
+# MBIST 与边界扫描插入阶段默认从已映射的功能网表开始。
+# 布线后功能模式复验使用同一设计版本的功能 SDC；atpg_post,func_sdc 留空时采用此路径。
 set TVAR(config,design_netlist) {}
 set TVAR(config,func_sdc) {}
 # yes 表示由当前层实现宏测试。block 采用物理块层级，top 才建立芯片级边界扫描。
@@ -29,10 +30,13 @@ set TVAR(config,tsdb_dir) tsdb_outdir
 set TVAR(config,output_dir) output
 set TVAR(config,report_dir) Must_check
 set TVAR(config,synthesis_outdir) block_script/synthesis_outdir
-# 四个设计 ID 必须不同。rtl_mbist、rtl_edt 是项目标识，这两遍仍按门级上下文运行。
+# MBIST 与边界扫描插入的设计 ID。该阶段读取门级网表，默认 ID 为 rtl_mbist。
 set TVAR(config,design_id_mbist) rtl_mbist
+# EDT 与 OCC 插入的设计 ID。该阶段读取门级网表，默认 ID 为 rtl_edt。
 set TVAR(config,design_id_edt) rtl_edt
+# 扫描链插入完成后写入 TSDB 的设计 ID。
 set TVAR(config,design_id_scan) gate_scan
+# 布线后网表导入 TSDB 时使用的设计 ID。四个设计 ID 必须各不相同。
 set TVAR(config,design_id_post) gate_post
 # 将 -scan 作为 DC 编译选项传递。项目可按实际综合策略修改，扫描缝合由 Tessent 阶段完成。
 set TVAR(config,compilation_options) {-scan}
@@ -42,8 +46,9 @@ set TVAR(config,dc_after_compile) {}
 # 默认启动文件是各设计 ID 构建目录下的 synthesis.script。路径不同才覆盖。
 set TVAR(config,dc_launcher_mbist) {}
 set TVAR(config,dc_launcher_edt) {}
-# 指定工具实际生成的完整合并网表。3 号脚本核查后复制到下游使用的位置。
+# 填写 DC 在 MBIST 与边界扫描插入后生成的完整合并网表，留空时按默认输出位置查找。
 set TVAR(config,dc_merged_mbist) {}
+# 填写 DC 在 EDT 与 OCC 插入后生成的完整合并网表，留空时按默认输出位置查找。
 set TVAR(config,dc_merged_edt) {}
 # yes 时，如果生成目录中有 file_copy.script，则在 DC 成功后执行其模型安装步骤。
 set TVAR(config,dc_copy_to_tsdb) yes
@@ -70,7 +75,7 @@ set TVAR(mbist,use_multicycle_paths) auto
 set TVAR(mbist,use_multicycle_paths_period_threshold) {}
 # 默认保持库策略。仅当工艺同步器、功能复位和 CDC 已核查时，才选择 RTL 同步器策略。
 set TVAR(mbist,rtl_synchronizer_policy) {}
-# 选择本机版本可用的默认值接口。config_value 设置 DefaultsSpecification(user) 下的属性。
+# 选择 Tessent 支持的 MBIST 默认值接口。config_value 写入 DefaultsSpecification(user)，defaults_value 调用 set_defaults_value。
 set TVAR(mbist,defaults_api) config_value
 # 可选的时钟分组、比较器、算法、操作集合及旁路配置。空值沿用工艺或当前会话设置。
 set TVAR(mbist,clock_partitioning) {}
@@ -111,7 +116,7 @@ set TVAR(edt,channel_out) {}
 set TVAR(edt,scan_chain_count) 0
 set TVAR(edt,input_channel_count) 0
 set TVAR(edt,output_channel_count) 0
-# no 使用专用引脚。芯片项目选 yes 时，第一遍需先生成方向正确的辅助端口。
+# 停用时使用专用引脚。芯片顶层启用时，MBIST 与边界扫描插入阶段会根据 EDT 通道清单准备复用端口。
 set TVAR(edt,shared_pad_channels) no
 # 这里定义规划采用的最长链范围。实际长度由扫描分区、时钟域和已有链段决定。
 set TVAR(edt,longest_chain_range) {}
@@ -119,8 +124,9 @@ set TVAR(edt,commands_before_drc) {}
 set TVAR(edt,commands_after_dftspec) {}
 # 每行为 {控制器ID 时钟截取节点}。检查截取点的时钟来源和实际扇出。
 set TVAR(occ,clock_intercepts) {}
-# 这两个字段都是完整门级交接网表。前者给第二遍插入，后者给 Scan。
+# EDT 与 OCC 插入所读的完整门级网表。留空使用 MBIST 与边界扫描综合后登记的网表。
 set TVAR(edt,input_netlist) {}
+# 扫描链规划与插入使用的完整门级网表。留空使用 EDT 与 OCC 综合后登记的网表。
 set TVAR(edt,mapped_netlist) {}
 
 # 四、扫描、测试点、ATPG 和重定向。

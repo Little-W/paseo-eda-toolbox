@@ -15,6 +15,7 @@ import {
 import path3 from "node:path";
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { createInterface } from "node:readline";
+import { analyzeJobReports, parseDrcReport, parseScanChainReport } from "./report-analyzer.js";
 
 // src/eda/contracts.ts
 var EDA_COMMANDS = [
@@ -122,6 +123,7 @@ function synthesisScript(input2) {
     `set link_library [concat [list *] $target_library ${list(input2.linkLibraries)}]`,
     `set search_path [concat $search_path ${list(input2.includeDirectories)}]`,
     "define_design_lib WORK -path ./WORK",
+    "puts {[DFT_STAGE:read_link]}",
     `require_success [analyze -format ${input2.language} ${list(input2.sources)}] analyze`,
     `require_success [elaborate ${tclWord(input2.top)}] elaborate`,
     `current_design ${tclWord(input2.top)}`,
@@ -130,6 +132,7 @@ function synthesisScript(input2) {
     input2.sdc
       ? `read_sdc ${tclWord(input2.sdc)}`
       : `create_clock -name ${tclWord(input2.clock.port)} -period ${input2.clock.period} [get_ports ${tclWord(input2.clock.port)}]`,
+    "puts {[DFT_STAGE:synthesis]}",
     `require_success [${input2.compile}] ${input2.compile}`,
     "redirect -tee reports/timing.rpt {report_timing -max_paths 20}",
     "redirect -tee reports/area.rpt {report_area -hierarchy}",
@@ -259,11 +262,97 @@ async function snapshotBundle(source, target, signal, tool) {
   return manifest;
 }
 
+// Real-time 7-stage DFT flow progress tracking
+var DFT_FLOW_STAGES = [
+  { id: "read_link", label: "Read & Link", percent: 14 },
+  { id: "synthesis", label: "Synthesis", percent: 32 },
+  { id: "pre_drc", label: "Pre-DRC", percent: 46 },
+  { id: "scan_preview", label: "Scan Preview", percent: 58 },
+  { id: "scan_insertion", label: "Scan Insertion", percent: 74 },
+  { id: "post_drc", label: "Post-DRC", percent: 86 },
+  { id: "atpg", label: "ATPG", percent: 100 },
+];
+
+function createInitialProgress(nowIso = new Date().toISOString()) {
+  return {
+    percent: 0,
+    currentStage: null,
+    updatedAt: nowIso,
+    stages: [],
+  };
+}
+
+function detectFlowStageFromLine(line, currentIndex = -1, markersOnly = false) {
+  if (!line || typeof line !== "string") return null;
+  const marker = /^\s*\[DFT_STAGE:([a-z_]+)\]\s*$/i.exec(line);
+  if (marker) {
+    const id = marker[1].toLowerCase();
+    return DFT_FLOW_STAGES.some((stage) => stage.id === id) ? id : null;
+  }
+  if (markersOnly) return null;
+  const command = line.trim().replace(/^dc_shell(?:-\w+)?\s*>\s*/i, "");
+  if (/^(?:run_atpg|create_patterns|write_patterns)\b/i.test(command)) return "atpg";
+  if (/^insert_dft\b/i.test(command)) return "scan_insertion";
+  if (/^preview_dft\b/i.test(command)) return "scan_preview";
+  if (/^dft_drc\b/i.test(command)) return currentIndex >= 4 ? "post_drc" : "pre_drc";
+  if (/^compile(?:_ultra)?\b/i.test(command)) return "synthesis";
+  if (
+    /^(?:analyze\s+-format|elaborate|read_verilog|read_sverilog|current_design|link)\b/i.test(
+      command,
+    )
+  ) {
+    return "read_link";
+  }
+  return null;
+}
+
+function advanceProgressToStage(progress, stageId, nowIso = new Date().toISOString()) {
+  const targetIdx = DFT_FLOW_STAGES.findIndex((s) => s.id === stageId);
+  if (targetIdx === -1) return false;
+  const currentIdx = progress.currentStage
+    ? DFT_FLOW_STAGES.findIndex((s) => s.id === progress.currentStage)
+    : -1;
+  if (targetIdx <= currentIdx) return false;
+
+  const previous = progress.stages.at(-1);
+  if (previous?.status === "running") {
+    previous.finishedAt = nowIso;
+    previous.status = "completed";
+  }
+  progress.stages.push({
+    id: stageId,
+    label: DFT_FLOW_STAGES[targetIdx].label,
+    status: "running",
+    startedAt: nowIso,
+    finishedAt: null,
+  });
+  progress.currentStage = stageId;
+  progress.percent = Math.max(
+    progress.percent,
+    Math.max(5, DFT_FLOW_STAGES[targetIdx].percent - 8),
+  );
+  progress.updatedAt = nowIso;
+  return true;
+}
+
+function finalizeProgress(progress, status, nowIso = new Date().toISOString()) {
+  if (!progress || !Array.isArray(progress.stages)) return;
+  for (const stage of progress.stages) {
+    if (stage.status !== "running") continue;
+    stage.finishedAt = nowIso;
+    stage.status = status === "completed" ? "completed" : "failed";
+    if (stage.status === "completed")
+      progress.percent = DFT_FLOW_STAGES.find((item) => item.id === stage.id).percent;
+  }
+  progress.updatedAt = nowIso;
+}
+
 // src/eda/jobs.ts
 var EdaJobs = class {
-  constructor(config3, settled) {
+  constructor(config3, settled, onProgress) {
     this.config = config3;
     this.settled = settled;
+    this.onProgress = onProgress;
   }
   config;
   active = /* @__PURE__ */ new Map();
@@ -319,7 +408,7 @@ var EdaJobs = class {
       substitutesAllowed: false,
     };
   }
-  async run(raw, signal) {
+  async run(raw, signal, origin = {}) {
     const input2 = runSchema.parse(raw);
     return this.submit(
       input2.tool,
@@ -331,9 +420,10 @@ var EdaJobs = class {
       input2.workingDirectory,
       input2.ownerSessionId,
       input2.bundleDirectory,
+      origin,
     );
   }
-  async synthesize(raw, signal) {
+  async synthesize(raw, signal, origin = {}) {
     const input2 = synthesisSchema.parse(raw);
     for (const file2 of [
       ...input2.sources,
@@ -357,6 +447,8 @@ var EdaJobs = class {
       signal,
       input2.workingDirectory,
       input2.ownerSessionId,
+      undefined,
+      origin,
     );
   }
   async save(job) {
@@ -374,6 +466,7 @@ var EdaJobs = class {
     workingDirectory,
     ownerSessionId,
     bundleDirectory,
+    origin = {},
   ) {
     signal?.throwIfAborted();
     if (this.closed) throw new Error("EDA_SHUTTING_DOWN: no new jobs are accepted");
@@ -403,9 +496,9 @@ var EdaJobs = class {
           signal,
           tool,
         );
-        if (!expectedArtifacts.length)
-          expectedArtifacts =
-            bundle.runRequests.find((request) => request.tool === tool)?.expectedArtifacts ?? [];
+        const required =
+          bundle.runRequests.find((request) => request.tool === tool)?.expectedArtifacts ?? [];
+        expectedArtifacts = [...new Set([...required, ...expectedArtifacts])];
         await writeFile2(
           path3.join(directory, "inputs.json"),
           JSON.stringify(
@@ -479,8 +572,12 @@ var EdaJobs = class {
         expectedArtifacts,
         artifacts: [],
         acceptance: { checked: false, passed: false, issues: [] },
+        progress: null,
+        analysis: null,
       };
       if (ownerSessionId) job.ownerSessionId = ownerSessionId;
+      if (origin.workspaceId) job.workspaceId = origin.workspaceId;
+      if (origin.workflowRunId) job.workflowRunId = origin.workflowRunId;
       await this.save(job);
       if (this.closed || signal?.aborted) {
         job.status = "cancelled";
@@ -499,6 +596,31 @@ var EdaJobs = class {
       });
       child.stdout.pipe(stdout);
       child.stderr.pipe(stderr);
+      let saveProgressChain = Promise.resolve();
+      const handleLogLine = (line) => {
+        if (tool !== "dc") return;
+        const currentIdx = job.progress?.currentStage
+          ? DFT_FLOW_STAGES.findIndex((s) => s.id === job.progress.currentStage)
+          : -1;
+        const detectedStage = detectFlowStageFromLine(
+          line,
+          currentIdx,
+          !!bundleDirectory || !!synthesis,
+        );
+        if (!detectedStage) return;
+        job.progress ??= createInitialProgress();
+        if (advanceProgressToStage(job.progress, detectedStage)) {
+          this.onProgress?.({
+            jobId: job.id,
+            tool: job.tool,
+            status: job.status,
+            progress: structuredClone(job.progress),
+          });
+          saveProgressChain = saveProgressChain.then(() => this.save(job)).catch(() => {});
+        }
+      };
+      createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", handleLogLine);
+      createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", handleLogLine);
       let reason, killTimer;
       const kill = (signal2) => {
         try {
@@ -549,6 +671,7 @@ var EdaJobs = class {
             job.signal = signal2;
             job.finishedAt = /* @__PURE__ */ new Date().toISOString();
             job.status = reason ?? (code === 0 && !job.error ? "completed" : "failed");
+            await saveProgressChain;
             if (job.status === "completed") {
               await this.inspectArtifacts(
                 job,
@@ -559,6 +682,24 @@ var EdaJobs = class {
                 !!bundleDirectory,
               );
               if (job.acceptance.checked && !job.acceptance.passed) job.status = "failed";
+            }
+            finalizeProgress(job.progress, job.status, job.finishedAt);
+            if (job.progress)
+              this.onProgress?.({
+                jobId: job.id,
+                tool: job.tool,
+                status: job.status,
+                progress: structuredClone(job.progress),
+              });
+            try {
+              job.analysis = await analyzeJobReports(job.directory, job.status);
+              await writeFileAtomic(
+                path3.join(job.directory, "analysis.json"),
+                JSON.stringify(job.analysis, null, 2),
+                { mode: 384 },
+              );
+            } catch {
+              job.analysis = null;
             }
             await this.save(job);
           })()
@@ -590,11 +731,30 @@ var EdaJobs = class {
         const hash2 = createHash3("sha256");
         for await (const chunk of createReadStream2(location)) hash2.update(chunk);
         job.artifacts.push({ path: file2, size: info.size, sha256: hash2.digest("hex") });
+        if (job.tool === "dc" && file2 === "flow/reports/scan_path.rpt") {
+          const scan = parseScanChainReport(await readFile3(location, "utf8"), {
+            relativePath: file2,
+            absolutePath: location,
+          });
+          if (!scan.chainCount || !scan.totalScanCells)
+            job.acceptance.issues.push(`${file2}: no populated scan chain was found`);
+        }
+        if (job.tool === "dc" && /^flow\/reports\/(?:pre|post)_dft_drc\.rpt$/.test(file2)) {
+          const drc = parseDrcReport(await readFile3(location, "utf8"), {
+            relativePath: file2,
+            absolutePath: location,
+          });
+          if (drc.violations > 0) {
+            job.acceptance.issues.push(`${file2}: ${drc.violations} DFT violations`);
+          } else if (drc.declaredTotal === null) {
+            job.acceptance.issues.push(`${file2}: no DFT rule-check result was found`);
+          }
+        }
       } catch {
         job.acceptance.issues.push(`Missing, empty or unreadable artifact: ${file2}`);
       }
     }
-    if (dc) {
+    if (job.tool === "dc") {
       for (const file2 of ["stdout.log", "stderr.log"]) {
         const lines = createInterface({
           input: createReadStream2(path3.join(job.directory, file2)),
@@ -605,6 +765,9 @@ var EdaJobs = class {
           if (/^\s*(?:Error:|Fatal:|.*\*\*\s*ERROR)/i.test(line) && count++ < 20)
             job.acceptance.issues.push(line.slice(0, 2e3));
       }
+      if (job.acceptance.issues.length) job.acceptance.checked = true;
+    }
+    if (dc) {
       const timing = await readFile3(
         path3.join(
           job.directory,
@@ -651,6 +814,7 @@ var EdaJobs = class {
     const job = JSON.parse(await readFile3(path3.join(directory, "job.json"), "utf8"));
     if (job.id !== id) throw new Error("EDA_INVALID_JOB_LOCATION");
     job.directory = directory;
+    if (job.tool !== "dc") job.progress = null;
     if (job.status === "running" && !this.active.has(id)) {
       let ownerAlive = false;
       if (job.ownerPid) {
@@ -716,4 +880,15 @@ var EdaJobs = class {
   }
 };
 
-export { EdaJobs, runSchema, synthesisSchema, jobSchema, readSchema };
+export {
+  EdaJobs,
+  DFT_FLOW_STAGES,
+  createInitialProgress,
+  detectFlowStageFromLine,
+  advanceProgressToStage,
+  finalizeProgress,
+  runSchema,
+  synthesisSchema,
+  jobSchema,
+  readSchema,
+};

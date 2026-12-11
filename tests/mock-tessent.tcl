@@ -45,7 +45,25 @@ proc event {name args} {
             if {[info exists ::env(MOCK_EDT)]} {return $::env(MOCK_EDT)}
             return u_edt
         }
-        write_design - write_patterns {
+        write_patterns {
+            set file [lindex $args 0]
+            set f [open $file w]
+            if {[file extension $file] eq ".stil"} {
+                puts $f {STIL 1.0;}
+                if {![info exists ::env(MOCK_EMPTY_STIL)]} {
+                    puts $f {Pattern "sample" { V { si = 0; } }}
+                }
+            } else {
+                puts $f {module test_patterns; endmodule}
+            }
+            close $f
+        }
+        report_statistics {
+            set f [open [lindex $args end] w]
+            puts $f [expr {[info exists ::env(MOCK_EMPTY_COVERAGE)] ? "Coverage report" : "test_coverage 95%"}]
+            close $f
+        }
+        write_design {
             if {![string match -* [lindex $args 0]]} {
                 set f [open [lindex $args 0] w]
                 puts $f "local test output: $name"

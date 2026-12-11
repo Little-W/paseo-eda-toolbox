@@ -23,7 +23,7 @@
 # set TVAR(edt,longest_chain_range) {85 115}
 # set TVAR(occ,clock_intercepts) {{occ_clk clk}}
 
-# 为两次 DC 综合指定实际合并网表。未指定时使用 results 下的默认路径。
+# 按插入阶段填写实际完整综合网表。dc_merged_mbist 对应 MBIST 与边界扫描，dc_merged_edt 对应 EDT 与 OCC。留空时使用 results 下的默认路径。
 # set TVAR(config,dc_merged_mbist) results/mbist_merged.v
 # set TVAR(config,dc_merged_edt) results/edt_merged.v
 

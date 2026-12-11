@@ -17,27 +17,28 @@ class __PREFIX___driver extends uvm_driver#(__PREFIX___item);
   task run_phase(uvm_phase phase);
     __PREFIX___item req;
     int unsigned timeout_cycles;
+    vif.bus_valid = 1'b0;
     forever begin
       seq_item_port.get_next_item(req);
+      do @(negedge vif.__CLOCK__); while (vif.__RESET__ !== 1'b1);
+      vif.bus_valid = 1'b1;
+      vif.bus_write = req.write;
+      vif.bus_addr  = req.addr;
+      vif.bus_wdata = req.wdata;
       timeout_cycles = 0;
-      vif.bus_valid <= 1'b1;
-      vif.bus_write <= req.write;
-      vif.bus_addr  <= req.addr;
-      vif.bus_wdata <= req.wdata;
-      while (vif.bus_ready !== 1'b1) begin
+      do begin
         @(posedge vif.__CLOCK__);
+        if (vif.__RESET__ !== 1'b1)
+          `uvm_fatal("BUS_RESET", "Reset asserted during a bus transfer")
         timeout_cycles++;
-        if (timeout_cycles > 10000) begin
+        if (vif.bus_ready !== 1'b1 && timeout_cycles == 10000)
           `uvm_fatal("BUS_TIMEOUT", "bus_ready did not assert within 10000 cycles")
-        end
-      end
+      end while (vif.bus_ready !== 1'b1);
       req.rdata = vif.bus_rdata;
       req.error = vif.bus_error;
-      @(posedge vif.__CLOCK__);
-      vif.bus_valid <= 1'b0;
-      // Return response on the same transaction handle so the sequence can
-      // inspect rdata/error after finish_item().
-      seq_item_port.item_done(req);
+      @(negedge vif.__CLOCK__);
+      vif.bus_valid = 1'b0;
+      seq_item_port.item_done();
     end
   endtask
 endclass

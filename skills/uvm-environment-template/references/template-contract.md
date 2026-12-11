@@ -9,7 +9,7 @@
 | `__TB_TOP__`          | testbench top                | Verilog identifier; default `<prefix>_tb` |
 | `__CLOCK__`           | clock signal/port            | Verilog identifier                        |
 | `__RESET__`           | active-low reset signal/port | Verilog identifier                        |
-| `__CLOCK_PERIOD_NS__` | clock period in ns           | positive number                           |
+| `__CLOCK_PERIOD_NS__` | clock period in ns           | at least 0.002 ns                         |
 
 ## Generated hierarchy
 
@@ -28,7 +28,7 @@
   test_lib/smoke/smoke.tc
   vcs_com/{vcs_com,verif.f,vip.f,rtl.f}
   Makefile
-  scripts/{instantiate.py,run_case.sh}
+  scripts/{run_case.sh,run_sim.sh}
 ```
 
 ## Compile order
@@ -36,7 +36,7 @@
 `verif.f` follows:
 
 ```text
-agent pkg -> env pkg -> common seq pkg -> sequence pkg -> test pkg -> interface -> tb top
+interface -> agent pkg -> env pkg -> common seq pkg -> sequence pkg -> test pkg -> tb top
 ```
 
 Keep this order when adding packages; a new package that references

@@ -49,7 +49,13 @@ if ! flock -n 9; then
     exit 1
 fi
 log="../logfiles/$stage.$(date -u +%Y%m%dT%H%M%S).$$.log"
-entry="run_$stage.tcl"
+entry=$(mktemp --suffix=.tcl ".run_${stage}.XXXXXXXX")
+pending=
+trap 'rm -f -- "$entry" "$entry.done" "$entry.done.path" "$entry.done.receipt" ${pending:+"$pending"}' EXIT
+cat > "$entry" <<EOF
+set ::dft_completion_file "[file normalize [info script]].done"
+source [file join [file dirname [file normalize [info script]]] run_$stage.tcl]
+EOF
 case "$stage" in
     dc_mbist|dc_edt|accept_dc_mbist|accept_dc_edt)
         "${TCLSH_BIN:-tclsh}" "$entry" 2>&1 | tee "$log"
@@ -58,3 +64,14 @@ case "$stage" in
         "${TESSENT_BIN:-tessent}" -shell -log "$log" -dofile "$entry"
         ;;
 esac
+
+if [[ ! -s "$entry.done" ]]; then
+    printf 'The tool exited without completing stage %s. See %s\n' "$stage" "$log" >&2
+    exit 1
+fi
+if [[ -f "$entry.done.path" ]]; then
+    IFS= read -r -d '' receipt < "$entry.done.path"
+    pending=$(mktemp -- "$receipt.XXXXXXXX")
+    cat "$entry.done.receipt" > "$pending"
+    mv -f -- "$pending" "$receipt"
+fi

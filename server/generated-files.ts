@@ -32,6 +32,13 @@ export function canReadGeneratedFile(file: z.output<typeof fileRecord>) {
   );
 }
 
+export function generatedFileDescriptor(file: GeneratedFileMeta) {
+  return {
+    ...file,
+    previewable: canReadGeneratedFile(file),
+  };
+}
+
 async function readUnder(root: string, destination: string, maxBytes: number) {
   const file = join(root, destination);
   const delta = relative(root, file);

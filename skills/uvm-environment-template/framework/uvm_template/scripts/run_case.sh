@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Run one .tc case: scripts/run_case.sh smoke
-set -Eeuo pipefail
-case_name="${1:?usage: $0 <test_lib/case> [extra plusargs]}"
+set -euo pipefail
+case_name="${1:?usage: run_case.sh <case> [plusargs]}"
+shift
 tc="test_lib/${case_name}/${case_name}.tc"
-[[ -f "$tc" ]] || { echo "missing $tc" >&2; exit 2; }
-plusargs="$(sed -e 's/^+SIM+//' "$tc")"
-[[ -x ./simv ]] || { echo "simv not found; run 'make comp' first" >&2; exit 2; }
-exec ./simv $plusargs "${@:2}"
+[[ -f "$tc" ]] || { echo "Missing $tc" >&2; exit 2; }
+args=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  read -r -a fields <<< "${line#+SIM+}"
+  args+=("${fields[@]}")
+done < "$tc"
+LOG_FILE="${LOG_FILE:-${LOG_DIR:-logs}/${case_name}.log}" exec ./scripts/run_sim.sh "${args[@]}" "$@"

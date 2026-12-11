@@ -7,11 +7,11 @@ if {![llength [info commands ::project_path]]} {
 }
 set top $TVAR(config,design_name)
 set scan_id $TVAR(config,design_id_scan)
-# Scan 分支读取第二遍的正式网表及辅助数据，禁止用计划阶段代替实际综合交接。
+# Scan 分支读取EDT 与 OCC 综合后登记的网表及辅助数据，禁止用计划阶段代替实际综合交接。
 if {$stage in {scan_plan scan}} {
     set previous $TVAR(config,design_id_edt)
     set mapped [input_file $TVAR(edt,mapped_netlist)]
-    # 从第二遍 DC 登记确认顶层、设计 ID、路径和摘要均匹配，才使用该网表。
+    # 从 EDT 与 OCC 的综合网表登记记录确认顶层、设计 ID、路径和摘要均匹配，才使用该网表。
     require_stage dc_edt $previous $mapped
     # 0 跳过测试点分析。正整数作为数量目标，实际生成数量另查报告。
     set point_num $TVAR(scan,test_point_num)
@@ -29,7 +29,7 @@ if {$stage in {scan_plan scan}} {
     foreach lib $TVAR(mbist,celllib) {read_cell_library [input_file $lib]}
     open_tsdb $source_tsdb
     foreach tcd_scan $TVAR(scan,mem_tcd_scan) {read_core_descriptions [input_file $tcd_scan]}
-    # 关联第二遍合并网表与 rtl_edt 的 ICL、PDL、TCD 等辅助数据。-no_hdl 防止重新载入旧网表。
+    # 关联EDT 与 OCC 合并网表与 rtl_edt 的 ICL、PDL、TCD 等辅助数据。-no_hdl 防止重新载入旧网表。
     read_verilog $mapped
     read_design $top -design_id $previous -no_hdl -verbose
     set_current_design $top
@@ -64,6 +64,7 @@ if {$stage in {scan_plan scan}} {
     analyze_scan_chains
     report_scan_chains > [file join $report_dir chains.planned.rpt]
     # 计划模式止于分析报告，不写正式网表和 design ID 登记。
+    require_outputs [file join $report_dir chains.planned.rpt]
     if {$stage eq "scan_plan"} {return}
     # 插入扫描单元和连接，并保存实际扫描模式。再导出真实链报告和网表。
     insert_test_logic -write_in_tsdb on
@@ -73,6 +74,7 @@ if {$stage in {scan_plan scan}} {
     project_hook scan_tpi,commands_after_insert
     set export [file join $output_dir "${top}_scan.v"]
     write_design $export -verilog -replace
+    require_outputs [file join $report_dir chains.actual.rpt] [file join $report_dir scan_cells.rpt]
     flow_record scan $scan_id $export
     return
 }
@@ -163,4 +165,9 @@ write_patterns [file join $output_dir scan_serial.v] -verilog -serial -pattern_s
 write_patterns [file join $output_dir scan_parallel.v] -verilog -parallel -pattern_sets scan -replace
 # STIL 供测试机流程转换。完成记录表示测试向量已写出，仿真和生产检查仍由项目执行。
 write_patterns [file join $output_dir patterns.stil] -stil -replace
-flow_record $stage $input_id [input_file [file join $output_dir patterns.stil]]
+require_atpg_coverage [file join $report_dir coverage.rpt]
+require_outputs [file join $output_dir chain_serial.v] \
+    [file join $output_dir scan_serial.v] [file join $output_dir scan_parallel.v]
+set stil [file join $output_dir patterns.stil]
+require_stil_patterns $stil
+flow_record $stage $input_id $stil

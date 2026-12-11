@@ -2,7 +2,8 @@ import { z } from "zod";
 import { mkdir as mkdir2, readFile as readFile2, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic, withFileLock } from "./atomic.js";
-import { tessentSettings } from "../shared/tessent";
+import { toolboxSchema } from "../shared/flow-settings.js";
+import { tessentResources } from "./tessent.gen.js";
 // src/eda-project/tcl.ts
 function tclWord(value) {
   return `"${value
@@ -212,484 +213,6 @@ var ARGUMENT_TARGETS = [
   "preview_dft",
   "insert_dft",
 ];
-var text = z
-  .string()
-  .max(4096)
-  .refine((v) => !v.includes("\0"), "\u6587\u672C\u4E0D\u80FD\u5305\u542B NUL");
-var num = z.number().finite();
-var nonnegative = num.min(0);
-var positive = num.positive();
-var strings = z.array(text).max(512).default([]);
-var nullableNumber = nonnegative.nullable().default(null);
-var edges = z
-  .tuple([nonnegative, nonnegative])
-  .refine(([a, b]) => a < b, "\u65F6\u949F\u8FB9\u6CBF\u5FC5\u987B\u9012\u589E");
-var generationSchema = z
-  .object({
-    schema_version: z.literal(1).default(1),
-    protocol_mode: z.enum(["generated", "custom"]).default("generated"),
-    capture_procedure: z.enum(["default", "single_clock", "multi_clock"]).default("default"),
-    custom_protocol_tcl: z.string().max(65536).default(""),
-    test_default_period: nonnegative.default(0),
-    test_default_delay: nullableNumber,
-    test_default_strobe: nullableNumber,
-    scan_clock_timing: z.union([edges, z.tuple([])]).default([]),
-    scan_clocks: z
-      .array(z.object({ port: text.min(1), timing: edges }).strict())
-      .max(64)
-      .default([]),
-    clock_mixing: z.enum(["default", "no_mix", "mix_clocks", "mix_edges"]).default("default"),
-    add_lockup: z.boolean().nullable().default(null),
-    stil_multiclock_capture: z.boolean().nullable().default(null),
-    uniquify: z.boolean().default(true),
-    timing_report_max_paths: z.number().int().min(1).max(1e4).default(5),
-    custom_fields: z
-      .array(
-        z
-          .object({
-            id: text.min(1),
-            enabled: z.boolean().default(true),
-            kind: z.enum(["command", "append_arguments"]),
-            stage: text.default(""),
-            command: text.min(1),
-            arguments: text.default(""),
-          })
-          .strict(),
-      )
-      .max(128)
-      .default([]),
-  })
-  .strict();
-var timingSchema = z
-  .object({
-    active_mode: text.default("functional"),
-    active_stage: text.default("synthesis"),
-    clocks: z
-      .array(
-        z
-          .object({
-            name: text.min(1),
-            source: text.min(1),
-            period: positive,
-            rise: nonnegative.default(0),
-            fall: nonnegative.optional(),
-            setup_uncertainty: nonnegative.default(0),
-            hold_uncertainty: nonnegative.default(0),
-            transition: nonnegative.default(0),
-            source_latency: nonnegative.default(0),
-            network_latency: nonnegative.default(0),
-          })
-          .strict(),
-      )
-      .max(64)
-      .default([]),
-    generated_clocks: z
-      .array(
-        z
-          .object({
-            name: text.min(1),
-            target: text.min(1),
-            source: text.min(1),
-            master: text.default(""),
-            divide_by: z.number().int().positive().default(1),
-            multiply_by: z.number().int().positive().default(1),
-            invert: z.boolean().default(false),
-          })
-          .strict(),
-      )
-      .max(64)
-      .default([]),
-    io_delays: z
-      .array(
-        z
-          .object({
-            direction: z.enum(["input", "output"]),
-            ports: text.default("*"),
-            selection: z.enum(["ports", "all"]).default("ports"),
-            exclude_ports: strings,
-            clock: text.min(1),
-            min: num.nullable().default(null),
-            max: num.nullable().default(null),
-            add_delay: z.boolean().default(false),
-          })
-          .strict(),
-      )
-      .max(256)
-      .default([]),
-    max_transition: nullableNumber,
-    max_fanout: nullableNumber,
-    max_capacitance: nullableNumber,
-    output_load: nullableNumber,
-    input_transition: nullableNumber,
-    case_analysis: z
-      .array(
-        z
-          .object({
-            signal: text.min(1),
-            value: z.enum(["0", "1"]),
-            mode: text.default("functional"),
-          })
-          .strict(),
-      )
-      .max(256)
-      .default([]),
-    networks: z
-      .array(
-        z
-          .object({
-            kind: z.enum(["ideal", "dont_touch"]),
-            objects: text.min(1),
-            reason: text.min(1),
-          })
-          .strict(),
-      )
-      .max(128)
-      .default([]),
-    clock_groups: z
-      .array(
-        z
-          .object({
-            relation: z.enum(["asynchronous", "logically_exclusive", "physically_exclusive"]),
-            groups: z.array(z.array(text.min(1)).min(1)).min(2),
-          })
-          .strict(),
-      )
-      .max(64)
-      .default([]),
-    timing_exceptions: z
-      .array(
-        z
-          .object({
-            id: text.min(1),
-            mode: text.default("functional"),
-            stage: text.default("synthesis"),
-            approval_status: z.enum(["pending", "approved", "rejected"]).default("pending"),
-            reason: text.min(1),
-            approved_sdc: z.string().max(65536),
-          })
-          .strict(),
-      )
-      .max(128)
-      .default([]),
-    path_constraints: z
-      .array(
-        z
-          .object({
-            id: text.min(1),
-            kind: z.enum(["false_path", "multicycle_path", "max_delay", "min_delay"]),
-            from: text.default(""),
-            to: text.default(""),
-            through: text.default(""),
-            from_kind: z.enum(["ports", "pins", "cells", "clocks"]).default("ports"),
-            to_kind: z.enum(["ports", "pins", "cells", "clocks"]).default("ports"),
-            value: nonnegative.default(1),
-            check: z.enum(["setup", "hold"]).default("setup"),
-            mode: text.default("functional"),
-            stage: text.default("synthesis"),
-            approval_status: z.enum(["pending", "approved", "rejected"]).default("pending"),
-            reason: text.min(1),
-          })
-          .strict(),
-      )
-      .max(128)
-      .default([]),
-  })
-  .strict();
-var override = z
-  .object({
-    source: text.min(1),
-    destination: text.min(1),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/i),
-  })
-  .strict();
-var synthesisSchema = z
-  .object({
-    max_cores: z.number().int().min(1).max(256).default(1),
-    search_paths: strings,
-    synthetic_libraries: strings,
-    operating_condition: text.default(""),
-    operating_library: text.default(""),
-    wire_load_mode: z.enum(["default", "top", "enclosed", "segmented"]).default("default"),
-    auto_wire_load_selection: z.boolean().nullable().default(null),
-    max_area: nullableNumber,
-    path_groups: z.boolean().default(true),
-    multiple_clocks_per_reg: z.boolean().default(true),
-    fix_hold: z.boolean().default(false),
-    map_effort: z.enum(["default", "low", "medium", "high"]).default("default"),
-    area_effort: z.enum(["default", "low", "medium", "high"]).default("default"),
-    power_effort: z.enum(["default", "none", "low", "medium", "high"]).default("default"),
-    gate_clock: z.boolean().default(false),
-    no_autoungroup: z.boolean().default(false),
-    no_boundary_optimization: z.boolean().default(false),
-    no_seq_output_inversion: z.boolean().default(false),
-    incremental: z.boolean().default(false),
-    fix_multiple_port_nets: z
-      .enum(["none", "buffer_constants", "exclude_clock_network"])
-      .default("buffer_constants"),
-    dont_use: strings,
-    dont_touch: strings,
-    rtl_parameters: z
-      .array(z.object({ name: text.regex(/^[A-Za-z_][\w$]*$/), value: text.min(1) }).strict())
-      .max(128)
-      .default([]),
-    svf: z.boolean().default(true),
-    save_elaborated: z.boolean().default(true),
-    uniquify_naming_style: text.default(""),
-    verilogout_no_tri: z.boolean().default(true),
-    show_unconnected_pins: z.boolean().default(true),
-    rtl_drc_info: z.boolean().default(true),
-    preserve_rtl_hier_names: z.boolean().default(true),
-    shorten_module_names: z.boolean().default(true),
-    module_name_limit: z.number().int().min(32).max(4096).default(256),
-    simplified_verification: z.boolean().default(false),
-    allow_rtl_pg: z.boolean().default(false),
-    clock_gating: z
-      .object({
-        sequential_cell: z.enum(["latch", "flip_flop"]).default("latch"),
-        minimum_bitwidth: z.number().int().min(1).default(3),
-        max_fanout: z.number().int().min(1).default(2048),
-        control_signal: text.default(""),
-        control_point: z.enum(["before", "after"]).default("before"),
-      })
-      .strict()
-      .prefault({}),
-  })
-  .strict();
-var reportSchema = z
-  .object({
-    nworst: z.number().int().min(1).max(1e4).default(5),
-    nets: z.boolean().default(true),
-    input_pins: z.boolean().default(true),
-    transition_time: z.boolean().default(true),
-    capacitance: z.boolean().default(true),
-    hold: z.boolean().default(true),
-    area_hierarchy: z.boolean().default(true),
-    power: z.boolean().default(true),
-    power_hierarchy: z.boolean().default(true),
-    design: z.boolean().default(true),
-    references: z.boolean().default(true),
-    clocks: z.boolean().default(true),
-    resources: z.boolean().default(true),
-    cell_usage: z.boolean().default(true),
-    instances: z.boolean().default(true),
-    clock_gating: z.boolean().default(true),
-  })
-  .strict();
-var mmmcSchema = z
-  .object({
-    library_sets: z
-      .array(z.object({ name: text.min(1), libs: strings }).strict())
-      .max(64)
-      .default([]),
-    rc_corners: z
-      .array(
-        z
-          .object({
-            name: text.min(1),
-            model_type: z.enum(["qx_tech_file", "cap_table"]).default("qx_tech_file"),
-            model_file: text.default(""),
-          })
-          .strict(),
-      )
-      .max(64)
-      .default([]),
-    delay_corners: z
-      .array(
-        z.object({ name: text.min(1), library_set: text.min(1), rc_corner: text.min(1) }).strict(),
-      )
-      .max(64)
-      .default([]),
-    constraint_modes: z
-      .array(z.object({ name: text.min(1), sdc_files: strings }).strict())
-      .max(64)
-      .default([]),
-    analysis_views: z
-      .array(
-        z
-          .object({ name: text.min(1), constraint_mode: text.min(1), delay_corner: text.min(1) })
-          .strict(),
-      )
-      .max(128)
-      .default([]),
-    setup_views: strings,
-    hold_views: strings,
-  })
-  .strict()
-  .prefault({});
-var floorplanInitSchema = z
-  .object({
-    ui: z.literal("legacy").default("legacy"),
-    site: text.default(""),
-    core_size: z
-      .tuple([positive, positive, nonnegative, nonnegative, nonnegative, nonnegative])
-      .nullable()
-      .default(null),
-    pin_assignment_file: text.default(""),
-  })
-  .strict()
-  .prefault({});
-var backendSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    start_mode: z
-      .enum(["from_existing_floorplan", "from_netlist"])
-      .default("from_existing_floorplan"),
-    netlist: text.default(""),
-    top_cell: text.default(""),
-    tech_lef: text.default(""),
-    cell_lefs: strings,
-    mmmc_file: text.default(""),
-    mmmc_config: mmmcSchema,
-    floorplan_def: text.default(""),
-    floorplan_init: floorplanInitSchema,
-    scan_def: text.default(""),
-    global_connect_file: text.default(""),
-    streamout_map: text.default(""),
-    power_net: text.default("VDD"),
-    ground_net: text.default("VSS"),
-    cpu_count: z.number().int().min(1).max(256).default(8),
-    placement_density: z.number().positive().max(1).default(0.7),
-    bottom_routing_layer: text.default(""),
-    top_routing_layer: text.default(""),
-    power_grid: z
-      .object({
-        enabled: z.boolean().default(false),
-        vertical_layer: text.default(""),
-        horizontal_layer: text.default(""),
-        vertical_width: nullableNumber,
-        horizontal_width: nullableNumber,
-        spacing: nullableNumber,
-        set_distance: nullableNumber,
-        offset: nonnegative.default(0),
-      })
-      .strict()
-      .prefault({}),
-    endcap_cells: strings,
-    tap_cell: text.default(""),
-    tap_spacing: nullableNumber,
-    tie_high_cell: text.default(""),
-    tie_low_cell: text.default(""),
-    cts_buffer_cells: strings,
-    cts_inverter_cells: strings,
-    cts_gating_cells: strings,
-    cts_logic_cells: strings,
-    cts_target_skew: nullableNumber,
-    cts_max_transition: nullableNumber,
-    cts_max_capacitance: nullableNumber,
-    antenna_diode_cell: text.default(""),
-    filler_cells: strings,
-    decap_cells: strings,
-    macro_placements: z
-      .array(
-        z
-          .object({
-            instance: text.min(1),
-            x: nonnegative,
-            y: nonnegative,
-            orientation: z
-              .enum(["R0", "R90", "R180", "R270", "MX", "MY", "MXR90", "MYR90"])
-              .default("R0"),
-            halo_left: nonnegative.default(0),
-            halo_bottom: nonnegative.default(0),
-            halo_right: nonnegative.default(0),
-            halo_top: nonnegative.default(0),
-          })
-          .strict(),
-      )
-      .max(1024)
-      .default([]),
-    place_blockages: z
-      .array(
-        z
-          .object({
-            name: text.default(""),
-            kind: z.enum(["hard", "soft", "partial"]).default("hard"),
-            x1: nonnegative,
-            y1: nonnegative,
-            x2: positive,
-            y2: positive,
-            density: z.number().int().min(1).max(99).default(50),
-          })
-          .strict(),
-      )
-      .max(256)
-      .default([]),
-    output_def: z.boolean().default(true),
-    output_netlist: z.boolean().default(true),
-    output_gds: z.boolean().default(false),
-  })
-  .strict();
-var toolboxSchema = z
-  .object({
-    language: z.enum(["sverilog", "verilog"]).default("sverilog"),
-    source_files: strings,
-    filelist: text.default(""),
-    include_directories: strings,
-    defines: strings,
-    link_libraries: strings,
-    constraint_file: text.default(""),
-    compile_command: z.enum(["compile", "compile_ultra"]).default("compile_ultra"),
-    modules: z
-      .object({
-        scan: z.boolean().default(false),
-        mbist: z.boolean().default(false),
-        atpg: z.boolean().default(false),
-        timing: z.boolean().default(true),
-        verification: z.boolean().default(false),
-      })
-      .strict()
-      .prefault({}),
-    backend: backendSchema.prefault({}),
-    timing: timingSchema.prefault({}),
-    generation: generationSchema.prefault({}),
-    synthesis: synthesisSchema.prefault({}),
-    reports: reportSchema.prefault({}),
-    scan: z
-      .object({
-        reset: text.default(""),
-        reset_kind: z.enum(["none", "synchronous", "asynchronous"]).default("none"),
-        reset_active_state: z.union([z.literal(0), z.literal(1)]).default(0),
-        port_mode: z.enum(["auto", "existing"]).default("auto"),
-        scan_enable: text.default(""),
-        enable_active_state: z.union([z.literal(0), z.literal(1)]).default(1),
-        test_mode: text.default(""),
-        chain_count: z.number().int().min(1).max(1e5).default(1),
-        max_chain_length: z.number().int().min(1).max(1e6).default(500),
-        ports: z
-          .array(z.object({ input: text.min(1), output: text.min(1) }).strict())
-          .max(1024)
-          .default([]),
-      })
-      .strict()
-      .prefault({}),
-    atpg: z
-      .object({
-        backend: z.enum(["testmax", "tessent"]).default("testmax"),
-        cell_models: strings,
-        script: text.default(""),
-        fault_models: z.array(z.string()).default(["stuck_at"]),
-        abort_limit: z.number().int().min(1).max(1e6).default(100),
-      })
-      .strict()
-      .prefault({}),
-    mbist: z
-      .object({
-        vendor: text.default(""),
-        version: text.default(""),
-        insertion_script: text.default(""),
-        simulation_script: text.default(""),
-      })
-      .strict()
-      .prefault({}),
-    tessent: tessentSettings.optional(),
-    adapters: z
-      .object({ pnr: text.default(""), verification: text.default("") })
-      .strict()
-      .prefault({}),
-    tcl_overrides: z.array(override).max(256).default([]),
-    source_replacements: z.array(override).max(512).default([]),
-  })
-  .strict();
 function defaultToolbox() {
   return toolboxSchema.parse({});
 }
@@ -1702,6 +1225,7 @@ var EdaProjectStore = class _EdaProjectStore {
     const project = normalizeProject({
       ...(seed ?? defaultEdaProject(workspace)),
       ...input2,
+      paseoProjectId: undefined,
       root,
       workspace: await realpath(workspace),
       rtlRoot: input2.rtlRoot || root,
@@ -2218,6 +1742,7 @@ function renderDc(project, inputs, stage, repairMode = "none") {
     `set search_path [concat $search_path ${tclList([...inputs.includes, ...c.synthesis.search_paths])}]`,
     "define_design_lib WORK -path ./WORK",
     ...hooks(c, inputs, "before_analyze"),
+    "puts {[DFT_STAGE:read_link]}",
     `require_success [analyze -format ${c.language} -define ${tclList(["SYNTHESIS", ...c.defines])} ${tclList(inputs.sources)}] analyze`,
     `require_success [elaborate $DESIGN_TOP${c.synthesis.rtl_parameters.length ? ` -parameters ${tclWord(c.synthesis.rtl_parameters.map((row) => `${row.name}=${row.value}`).join(","))}` : ""}] elaborate`,
     "current_design $DESIGN_TOP",
@@ -2242,6 +1767,7 @@ function renderDc(project, inputs, stage, repairMode = "none") {
     ].join("\n");
   if (stage === "read_link") return finish();
   lines2.push(
+    "puts {[DFT_STAGE:synthesis]}",
     ...hooks(c, inputs, "pre"),
     `source ${tclWord(inputs.constraint || "input/constraints.sdc")}`,
     ...hooks(c, inputs, "constraints"),
@@ -2362,21 +1888,25 @@ function renderDc(project, inputs, stage, repairMode = "none") {
       );
     lines2.push(
       ...hooks(c, inputs, "after_test_protocol"),
-      "redirect -tee reports/pre_dft_drc.rpt {dft_drc -pre_dft}",
+      "puts {[DFT_STAGE:pre_drc]}",
+      "redirect -tee reports/pre_dft_drc.rpt {dft_drc}",
       "eda_phase pre_dft_drc",
     );
     if (stage === "drc_check") return finish();
     lines2.push(
+      "puts {[DFT_STAGE:scan_preview]}",
       ...hooks(c, inputs, "after_pre_drc"),
       `redirect -tee reports/preview_dft.rpt {${append(c, "preview_dft", "preview_dft -show scan_summary")}}`,
       "eda_phase preview_dft",
     );
     if (stage === "pre_insertion") return finish();
     lines2.push(
+      "puts {[DFT_STAGE:scan_insertion]}",
       ...hooks(c, inputs, "before_scan_insertion"),
       append(c, "insert_dft", "insert_dft"),
       ...hooks(c, inputs, "after_scan_insertion"),
       ...hooks(c, inputs, "dft_verification"),
+      "puts {[DFT_STAGE:post_drc]}",
       "redirect -tee reports/post_dft_drc.rpt {dft_drc}",
       "redirect -tee reports/scan_path.rpt {report_scan_path -view existing_dft}",
       "redirect -tee reports/dft_signal.rpt {report_dft_signal -view existing_dft}",
@@ -2431,15 +1961,24 @@ function tessentAtpg(project, inputs) {
   const rise = Number(edges2[0].toPrecision(12)),
     width = Number((edges2[1] - edges2[0]).toPrecision(12));
   return [
-    "# Actual scan chains are read from the inserted design SPF at execution time.",
+    "if {[catch {",
+    "source input/tessent/result_checks.tcl",
+    "require_outputs mapped_scan/netlist.v mapped_scan/design.spf",
+    "foreach file {reports/tessent_scan_chains.rpt reports/atpg_statistics.rpt mapped_scan/patterns.stil} {",
+    ' if {[file exists $file]} {error "Archive the previous ATPG result before running: $file"}',
+    "}",
+    "file mkdir reports",
     "set spf mapped_scan/design.spf",
-    'if {![file isfile $spf]} {error "Scan checkpoint missing; run Scan insertion first"}',
     "set f [open $spf r]; set text [read $f]; close $f",
     "set chains {}; set clocks {}; set enables {}",
+    `set configured_enable ${tclWord(project.toolbox.scan.port_mode === "existing" ? project.toolbox.scan.scan_enable : "")}`,
     'foreach {match name body} [regexp -all -inline {ScanChain\\s+"([^"]+)"\\s*\\{([^{}]*)\\}} $text] {',
     " set chain [dict create name $name]",
     " foreach key {ScanIn ScanOut ScanEnable ScanMasterClock} {",
-    '  if {![regexp [format {\\m%s\\s+"([^"]+)"\\s*;} $key] $body unused value]} {error "Scan chain $name lacks $key"}',
+    '  if {![regexp [format {\\m%s\\s+"([^"]+)"\\s*;} $key] $body unused value]} {',
+    '   if {$key ne "ScanEnable" || $configured_enable eq ""} {error "Scan chain $name lacks $key"}',
+    "   set value $configured_enable",
+    "  }",
     '  if {[regexp {[{}$;\\\\\\n\\r]} $value]} {error "Unsafe SPF field"}',
     "  dict set chain $key $value",
     " }",
@@ -2470,7 +2009,7 @@ timeplate eda_tp =
 `)}`,
         ]
       : []),
-    'foreach enable $enables {append procedure "        force $enable 1 ;\\n"}',
+    `foreach enable $enables {append procedure "        force $enable ${project.toolbox.scan.port_mode === "existing" ? project.toolbox.scan.enable_active_state : 1} ;\\n"}`,
     'append procedure "    end;\\n    apply shift 2 ;\\nend;\\n"',
     "set f [open agent_scan.testproc w]; puts -nonewline $f $procedure; close $f",
     "set_context patterns -scan",
@@ -2493,10 +2032,15 @@ timeplate eda_tp =
     "report_scan_chains > reports/tessent_scan_chains.rpt",
     "set_fault_type Stuck",
     `set_abort_limit ${project.toolbox.atpg.abort_limit}`,
+    "add_faults -all",
     "create_patterns -coverage_effort high",
     "report_statistics > reports/atpg_statistics.rpt",
     "write_patterns mapped_scan/patterns.stil -STIL1999 -Replace",
-    "exit",
+    "require_outputs reports/tessent_scan_chains.rpt",
+    "require_atpg_coverage reports/atpg_statistics.rpt",
+    "require_stil_patterns mapped_scan/patterns.stil",
+    '} message]} {puts stderr "Error: $message"; exit 1}',
+    "exit 0",
     "",
   ].join("\n");
 }
@@ -3982,6 +3526,13 @@ async function generateBundle(project, options = {}) {
         ];
         if (stage === "full" && c.modules.atpg) {
           inputs.atpgScript = await adapter(c.atpg.script, "atpg");
+          if (c.atpg.backend === "tessent" && !inputs.atpgScript) {
+            await put(
+              "input/tessent/result_checks.tcl",
+              tessentResources["block_script/result_checks.tcl"],
+              "atpg_support",
+            );
+          }
           for (const model of c.atpg.cell_models)
             inputs.atpgModels.push(
               await freeze(
@@ -4097,6 +3648,8 @@ ${row.content}`
         if (c.modules.scan && ["scan_insertion", "full"].includes(stage))
           expected.push(
             "flow/reports/post_dft_drc.rpt",
+            "flow/reports/scan_path.rpt",
+            "flow/reports/dft_signal.rpt",
             "flow/mapped_scan/netlist.v",
             "flow/mapped_scan/design.spf",
           );

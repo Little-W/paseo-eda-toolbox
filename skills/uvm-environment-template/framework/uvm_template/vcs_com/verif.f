@@ -1,4 +1,7 @@
 // UVM env/agent/sequences/test + TB top (relative to the generated TB root)
++incdir+tb
+tb/__PREFIX___if.sv
+
 +incdir+env/agent
 env/agent/__PREFIX___agent_pkg.sv
 +incdir+env
@@ -11,6 +14,4 @@ seq_lib/__PREFIX___seq/__PREFIX___seq_pkg.sv
 +incdir+seq_lib
 seq_lib/__PREFIX___test_pkg.sv
 
-+incdir+tb
-tb/__PREFIX___if.sv
 tb/__PREFIX___tb.sv

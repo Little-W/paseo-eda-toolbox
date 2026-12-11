@@ -13,19 +13,18 @@ LOG_DIR     ?= logs
 
 .PHONY: comp run clean regress
 comp:
-	@mkdir -p $(LOG_DIR)
+	@mkdir -p "$(LOG_DIR)"
 	$(VCS) -full64 -sverilog -timescale=1ns/1ps -ntb_opts uvm-1.2 \
-	  -f $(RTL_FILELIST) -f vcs_com/vip.f -f vcs_com/verif.f \
-	  -top __TB_TOP__ -l $(LOG_DIR)/comp.log
+	  -f "$(RTL_FILELIST)" -f vcs_com/vip.f -f vcs_com/verif.f \
+	  -top __TB_TOP__ -o "$(SIMV)" -l "$(LOG_DIR)/comp.log"
 
 run:
-	@mkdir -p $(LOG_DIR)
-	./$(SIMV) +UVM_TESTNAME=$(UVM_TESTNAME) +SEQ=$(SEQ) $(PLUSARGS) \
-	  -l $(LOG_DIR)/$(UVM_TESTNAME).log
+	SIMV="$(SIMV)" LOG_FILE="$(LOG_DIR)/$(UVM_TESTNAME).log" ./scripts/run_sim.sh \
+	  +UVM_TESTNAME=$(UVM_TESTNAME) +SEQ=$(SEQ) $(PLUSARGS)
 
 regress:
 	@set -e; for tc in test_lib/*/*.tc; do \
-	  echo "== $$tc"; ./scripts/run_case.sh $$(basename $$(dirname $$tc)); \
+	  SIMV="$(SIMV)" LOG_DIR="$(LOG_DIR)" ./scripts/run_case.sh "$$(basename "$$(dirname "$$tc")")" $(PLUSARGS); \
 	done
 
 clean:

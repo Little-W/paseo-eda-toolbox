@@ -19,7 +19,7 @@ if {[catch {
         if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $design_id]} {error "Invalid design ID: $design_id"}
     }
     require_unique $design_ids "design IDs"
-    # MBIST 与第二遍为独立插入步骤。3 号处理两次 DC，4 号处理 Scan 和多个 ATPG 模式。
+    # 按阶段调用 MBIST 与边界扫描插入、EDT 与 OCC 插入、DC 综合、扫描链插入或指定的 ATPG 模式。
     switch -- $stage {
         mbist_plan - mbist_pattern_plan - mbist {set script 1_bsd_mbist_insert.tcl}
         dc_mbist - dc_edt - accept_dc_mbist - accept_dc_edt {set script 3_dc_handoff.tcl}
@@ -31,6 +31,11 @@ if {[catch {
     }
     # 在当前工具会话中执行所选阶段。早期计划分支可提前返回，成功后正常结束进程。
     source [file join $script_dir $script]
+    if {[info exists ::dft_completion_file]} {
+        set completed [open $::dft_completion_file {WRONLY CREAT EXCL}]
+        puts $completed $stage
+        close $completed
+    }
 } message options]} {
     puts stderr [dict get $options -errorinfo]
     exit 1

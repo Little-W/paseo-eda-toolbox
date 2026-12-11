@@ -8,25 +8,54 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import re
 import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import NoReturn
 
 TOKENS = ("__PREFIX__", "__DUT_TOP__", "__TB_TOP__", "__CLOCK__", "__RESET__", "__CLOCK_PERIOD_NS__")
 SKIP_DIRS = {".git", "__pycache__", "logs", "csrc", "simv.daidir"}
-SKIP_FILES = {"template.json", "instantiate.py"}
+SKIP_FILES = {"template.json", "instantiate.py", ".DS_Store"}
 
 
-def fail(message: str) -> "NoReturn":
+def fail(message: str) -> NoReturn:
     print(f"[uvm-template] error: {message}", file=sys.stderr)
     raise SystemExit(2)
 
 
 def replace_tokens(value: str, mapping: dict[str, str]) -> str:
-    for token, replacement in mapping.items():
-        value = value.replace(token, replacement)
-    return value
+    return re.sub("|".join(TOKENS), lambda match: mapping[match.group()], value)
+
+
+def render_project(root: Path, output: Path, mapping: dict[str, str]) -> int:
+    count = 0
+    for source in sorted(root.rglob("*")):
+        rel = source.relative_to(root)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        if source.name in SKIP_FILES:
+            continue
+        target_rel = Path(replace_tokens(str(rel), mapping))
+        target = output / target_rel
+        if source.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            text = source.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            shutil.copy2(source, target)
+            count += 1
+            continue
+        target.write_text(replace_tokens(text, mapping), encoding="utf-8")
+        shutil.copymode(source, target)
+        count += 1
+
+    return count
 
 
 def main() -> int:
@@ -53,17 +82,25 @@ def main() -> int:
         fail("--clock must be a valid Verilog identifier")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", reset):
         fail("--reset must be a valid Verilog identifier")
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", str(args.clock_period_ns)) or float(args.clock_period_ns) <= 0:
-        fail("--clock-period-ns must be a positive number")
+    try:
+        period = float(args.clock_period_ns)
+    except ValueError:
+        fail("--clock-period-ns must be numeric")
+    if not math.isfinite(period) or period < 0.002:
+        fail("--clock-period-ns must be at least 0.002 ns at 1 ps precision")
     tb_top = args.tb_top.strip() or f"{prefix}_tb"
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", tb_top):
         fail("--tb-top must be a valid Verilog identifier")
 
     root = Path(__file__).resolve().parents[1]
     dest = Path(args.dest).resolve()
+    if clock == reset or dut_top == tb_top:
+        fail("clock and reset must be distinct, as must DUT and testbench tops")
+    if dest == root or root in dest.parents:
+        fail("choose a destination outside the template")
     if dest.exists() and any(dest.iterdir()) and not args.force:
         fail(f"destination is not empty: {dest} (use --force to overwrite files)")
-    dest.mkdir(parents=True, exist_ok=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
     mapping = {
         "__PREFIX__": prefix,
@@ -73,28 +110,6 @@ def main() -> int:
         "__RESET__": reset,
         "__CLOCK_PERIOD_NS__": str(args.clock_period_ns),
     }
-
-    copied: list[str] = []
-    for source in sorted(root.rglob("*")):
-        rel = source.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts):
-            continue
-        if source.name in SKIP_FILES:
-            continue
-        target_rel = Path(replace_tokens(str(rel), mapping))
-        target = dest / target_rel
-        if source.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            text = source.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            shutil.copy2(source, target)
-            copied.append(str(target_rel))
-            continue
-        target.write_text(replace_tokens(text, mapping), encoding="utf-8")
-        copied.append(str(target_rel))
 
     marker = {
         "template": "generic-uvm-environment",
@@ -106,11 +121,21 @@ def main() -> int:
         "reset": reset,
         "clock_period_ns": str(args.clock_period_ns),
     }
-    (dest / ".uvm_template.json").write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
+    with TemporaryDirectory(prefix=".uvm-template-", dir=dest.parent) as temp:
+        project = Path(temp) / "project"
+        project.mkdir()
+        count = render_project(root, project, mapping)
+        (project / ".uvm_template.json").write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
+        if args.force and dest.exists():
+            shutil.copytree(project, dest, dirs_exist_ok=True)
+        else:
+            if os.name == "nt" and dest.is_dir():
+                dest.rmdir()
+            project.replace(dest)
 
     remaining = [
         f"tb/{prefix}_if.sv: replace the generic bus fields with the DUT interface",
-        f"tb/{prefix}_tb.sv: complete the DUT port map and tie-offs",
+        f"tb/{prefix}_tb.sv: check the register-bus port connections against the DUT",
         f"env/agent/{prefix}_driver.sv and _monitor.sv: implement the real bus protocol",
         f"seq_lib/{prefix}_seq/{prefix}_smoke_seq.sv: replace the example register test with the first real scenario",
         "vcs_com/rtl.f: point to the real DUT RTL filelist",
@@ -118,7 +143,7 @@ def main() -> int:
         "optional: add VIP adapter under env/vip/ and hooks in the base test",
     ]
     print(f"[uvm-template] created: {dest}")
-    print(f"[uvm-template] files: {len(copied)}")
+    print(f"[uvm-template] files: {count + 1}")
     print("[uvm-template] remaining hand edits:")
     for item in remaining:
         print(f"  - {item}")

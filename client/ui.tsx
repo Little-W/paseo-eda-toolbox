@@ -34,6 +34,33 @@ function highlighted(state: PressableStateCallbackType) {
   return state.pressed || ("hovered" in state && state.hovered === true);
 }
 
+export function formControlHeight(compact?: boolean) {
+  return compact ? 46 : 40;
+}
+
+const alignedCaption = { minHeight: 36, justifyContent: "flex-end" } as const;
+
+export function FormCaption({
+  colors,
+  label,
+  align,
+}: {
+  colors: Colors;
+  label: string;
+  align?: boolean;
+}) {
+  const style = useMemo<TextStyle>(
+    () => ({ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }),
+    [colors.foregroundMuted],
+  );
+  const caption = (
+    <Text style={style} numberOfLines={align ? 2 : undefined}>
+      {label}
+    </Text>
+  );
+  return align ? <View style={alignedCaption}>{caption}</View> : caption;
+}
+
 export function Copy({
   colors,
   children,
@@ -68,6 +95,8 @@ export function Button({
   primary,
   disabled,
   compact,
+  formControl,
+  stretch,
 }: {
   colors: Colors;
   label: string;
@@ -79,11 +108,18 @@ export function Button({
   primary?: boolean;
   disabled?: boolean;
   compact?: boolean;
+  formControl?: boolean;
+  stretch?: boolean;
 }) {
   const color = primary ? colors.accentForeground : colors.foreground;
   const labelStyle = useMemo<TextStyle>(
-    () => ({ color, fontSize: 13, fontWeight: "500", flexShrink: 1 }),
-    [color],
+    () => ({
+      color,
+      fontSize: formControl ? (compact ? 16 : 14) : 13,
+      fontWeight: formControl ? "400" : "500",
+      flexShrink: 1,
+    }),
+    [color, compact, formControl],
   );
   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
   const style = useCallback(
@@ -95,11 +131,12 @@ export function Button({
       return {
         ...rail,
         flexWrap: "nowrap",
-        alignSelf: "flex-start",
+        alignSelf: formControl || stretch ? "stretch" : "flex-start",
+        justifyContent: formControl ? "space-between" : stretch ? "center" : undefined,
         maxWidth: "100%",
         minWidth: 0,
         flexShrink: 1,
-        minHeight: compact ? 44 : 32,
+        minHeight: formControl ? formControlHeight(compact) : compact ? 44 : 32,
         paddingHorizontal: 10,
         borderRadius: 7,
         borderWidth: 1,
@@ -108,7 +145,7 @@ export function Button({
         opacity,
       };
     },
-    [colors, primary, disabled, compact],
+    [colors, primary, disabled, compact, formControl, stretch],
   );
   return (
     <Pressable
@@ -173,6 +210,7 @@ function TabButton<Key extends string>({
   return (
     <Pressable
       accessibilityRole="tab"
+      aria-selected={selected}
       accessibilityState={accessibilityState}
       onPress={onPress}
       style={style}
@@ -245,7 +283,7 @@ export function Section({
           <Text accessibilityRole="header" style={heading}>
             {label}
           </Text>
-          {hint && (
+          {Boolean(hint) && (
             <Copy colors={colors} quiet>
               {hint}
             </Copy>
@@ -281,6 +319,9 @@ export function Field({
   placeholder,
   code,
   multiline,
+  numeric,
+  compact,
+  alignCaption,
 }: {
   colors: Colors;
   label: string;
@@ -289,29 +330,30 @@ export function Field({
   placeholder?: string;
   code?: boolean;
   multiline?: boolean;
+  numeric?: boolean;
+  compact?: boolean;
+  alignCaption?: boolean;
 }) {
   const style = useMemo<TextStyle>(
     () => ({
       paddingHorizontal: 10,
       paddingVertical: 8,
-      minHeight: multiline ? 132 : 38,
+      minHeight: multiline ? 104 : formControlHeight(compact),
       borderRadius: 7,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surface0,
       color: colors.foreground,
-      fontSize: 13,
+      fontSize: compact ? 16 : 14,
       lineHeight: 19,
       ...(code ? { fontFamily: mono } : {}),
       ...(multiline ? { textAlignVertical: "top", maxHeight: 300 } : {}),
     }),
-    [colors, code, multiline],
+    [colors, code, multiline, compact],
   );
   return (
     <View style={styles.field}>
-      <Copy colors={colors} quiet>
-        {label}
-      </Copy>
+      <FormCaption colors={colors} label={label} align={alignCaption} />
       <TextInput
         accessibilityLabel={label}
         value={value}
@@ -319,6 +361,7 @@ export function Field({
         placeholderTextColor={colors.foregroundMuted}
         onChangeText={onChange}
         multiline={multiline}
+        inputMode={numeric ? "decimal" : undefined}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
@@ -448,7 +491,7 @@ export function Item({
         <Text numberOfLines={1} style={titleStyle}>
           {title}
         </Text>
-        {detail && (
+        {Boolean(detail) && (
           <Text numberOfLines={1} style={detailStyle}>
             {detail}
           </Text>

@@ -13,7 +13,7 @@ set chip_scan [input_file [file join $TVAR(config,output_dir) scan "${top}_scan.
 # 锁定父层正式扫描网表和完成记录，避免使用尚未插入扫描的设计。
 require_stage scan $chip_id $chip_scan
 # 分别核对芯片实例名、核模块、源模式及子核 TSDB。根据这些配置定位子核测试向量。
-foreach key {core_instance core_module core_mode subblock_list commands_before_drc} {
+foreach key {core_instance core_module core_mode subblock_list} {
     if {$TVAR(reta,$key) eq ""} {error "Specify reta,$key"}
 }
 set kind $TVAR(reta,fault_type)
@@ -53,4 +53,7 @@ project_hook reta,commands_after_analysis
 write_patterns [file join $output_dir retarget_serial.v] -verilog -serial -replace
 # 写出芯片端的测试向量供仿真和测试机流程使用，核对芯片引脚次序及启动时间。
 write_patterns [file join $output_dir retarget.stil] -stil -replace
-flow_record reta $chip_id [input_file [file join $output_dir retarget.stil]]
+require_outputs [file join $output_dir retarget_serial.v]
+set stil [file join $output_dir retarget.stil]
+require_stil_patterns $stil
+flow_record reta $chip_id $stil
